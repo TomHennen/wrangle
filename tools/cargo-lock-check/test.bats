@@ -9,7 +9,7 @@ setup_file() {
     command -v go >/dev/null 2>&1 || return 0
     BIN_DIR="$BATS_FILE_TMPDIR/bin"
     mkdir -p "$BIN_DIR"
-    go -C "$BATS_TEST_DIRNAME/.." build -o "$BIN_DIR/cargo-lock-check" ./cargo-lock-check
+    go -C "$BATS_TEST_DIRNAME/.." build -buildvcs=false -o "$BIN_DIR/cargo-lock-check" ./cargo-lock-check
     export BIN_DIR
 }
 
