@@ -12,7 +12,7 @@ description: >
 
 inputs:
   build-type:
-    description: "Build type the names are namespaced under (go, python, npm, container). Empty = guard-only mode."
+    description: "Build type the names are namespaced under (go, python, npm, crate, container). Empty = guard-only mode."
     required: false
     default: ""
   path:

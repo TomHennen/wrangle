@@ -1,6 +1,6 @@
 # Wrangle Rust Build Types
 
-**Status:** Phase 1 ecosystem research per [`docs/HOW_TO_ADD_A_BUILD_TYPE.md`](../../../docs/HOW_TO_ADD_A_BUILD_TYPE.md). Nothing here is implemented: no `action.yml`, reusable workflow, example, or fixture exists yet. The load-bearing ecosystem claims were checked against upstream source and on GitHub-hosted runners; the runs are linked under [Evidence](#evidence). Claims not yet proven are listed under [Open questions](#open-questions).
+**Status:** The `crate` type's build and publish path is implemented ([README](README.md)); its consumer-side checks (`cargo-lock-check`, dependency pins, WL007, WL008) and the `rustbin` type are not. The rest is Phase 1 ecosystem research per [`docs/HOW_TO_ADD_A_BUILD_TYPE.md`](../../../docs/HOW_TO_ADD_A_BUILD_TYPE.md). The load-bearing ecosystem claims were checked against upstream source and on GitHub-hosted runners; the runs are linked under [Evidence](#evidence). Claims not yet proven are listed under [Open questions](#open-questions).
 
 ## Overview
 
@@ -238,7 +238,7 @@ Both types reach Build L3 on the same terms as Go, python, and npm. No L3 sub-po
 | Authentic: signer and source repo bound | MEETS: per-type workflow SAN plus source-repo extension | MEETS: build_and_publish_crate.yml matches the signer regex | MEETS: build_and_publish_rustbin.yml matches it |
 | Accuracy: tenant-computed subject digests (permitted, disclosed) | Disclosed: hash step in the build job | Disclosed: digest taken in the build job, which runs dependency code | Disclosed, narrower: checksums written in collect, which runs no adopter code |
 | Unforgeable: no id-token in jobs that run adopter code | MEETS | MEETS: build is contents: read | MEETS: build cells and collect are contents: read |
-| Unforgeable: workflow-command injection blocked | MEETS: ::stop-commands:: guard in each composite | To do: wire the guard into checks/, crate/, bin/ | Same |
+| Unforgeable: workflow-command injection blocked | MEETS: ::stop-commands:: guard in each composite | MEETS: guard in lockfile/, checks/, crate/ | To do: wire the guard into bin/ |
 | Completeness: externalParameters full, resolvedDependencies best-effort | MEETS, disclosed | MEETS, disclosed; a generated Cargo.lock is not in source, so disclose it too | Same |
 | builder.id differs per build mode | MEETS: one workflow per mode | MEETS: own workflow | MEETS: own workflow |
 | Isolated: build can't reach platform secrets | MEETS: env -i allowlist, persist-credentials: false | MEETS with the same controls; a future sandbox would add more | Same |

@@ -11,9 +11,10 @@ Starting points for adopting wrangle. Copy to `.github/workflows/` in your repo 
 | `build_and_publish_containers.yml` | Build, sign, publish a container image with SBOM and SLSA L3 provenance. | [`../build/actions/container/README.md`](../build/actions/container/README.md) |
 | `build_npm.yml` | `npm pack` / `pnpm pack`, test, SBOM, SLSA L3 provenance. Publishes via npm Trusted Publishing — publish job stays in the caller workflow ([npm constraint](https://github.com/npm/documentation/issues/1755)). | [`../build/actions/npm/README.md`](../build/actions/npm/README.md) |
 | `build_python.yml` | Wheel + sdist, pytest, SBOM, SLSA L3 provenance. Publishes via PyPI Trusted Publishing — publish job stays in the caller. | [`../build/actions/python/README.md`](../build/actions/python/README.md) |
+| `build_crate.yml` | `.crate` packaging, `cargo test`, SBOM, SLSA L3 provenance. Publishes via crates.io Trusted Publishing — publish job stays in the caller and checks that crates.io serves the attested bytes. | [`../build/actions/rust/README.md`](../build/actions/rust/README.md) |
 
 `dependabot.yml` is a starter Dependabot config — copy it to `.github/dependabot.yml` (not the workflows dir). Do NOT enable auto-merge: wrangle adopts upstream versions after a ~7-day cooldown so supply-chain attacks can surface first.
 
-The npm and python READMEs each have a "Before first use" section covering Trusted Publishing setup — bootstrap publish (npm only), trusted-publisher registration, and disabling legacy token uploads. Read those before your first run.
+The npm, python, and rust READMEs each have a "Before first use" section covering Trusted Publishing setup — bootstrap publish (npm and crates.io), trusted-publisher registration, and disabling legacy token uploads. Read those before your first run.
 
 Roadmap: [#201](https://github.com/TomHennen/wrangle/issues/201) adds per-commit SLSA Source Track attestations to `check_source_change.yml`.

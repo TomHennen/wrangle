@@ -225,7 +225,7 @@ EOF
     RELEASE="$ACTION_DIR/../verify_release/action.yml"
     grep -q 'artifact-name: ${{ steps.names.outputs.metadata }}' "$RELEASE"
     WF_DIR="$ACTION_DIR/../../.github/workflows"
-    for type in npm python go container; do
+    for type in npm python go crate container; do
         grep -q '[$]/actions/verify_release' "$WF_DIR/build_and_publish_$type.yml"
     done
 }
@@ -243,7 +243,7 @@ EOF
     #   - container (OCI): no workflow output; the image ref (imagename@digest)
     #     is the resourceUri, and the subject digest is the cryptographic bind.
     WF_DIR="$ACTION_DIR/../../.github/workflows"
-    for type in npm python; do
+    for type in npm python crate; do
         grep -q 'value: ${{ jobs.build.outputs.resource-uri }}' "$WF_DIR/build_and_publish_$type.yml"
         grep -q 'vsa.resourceUri:${{ needs.build.outputs.resource-uri }}' "$WF_DIR/build_and_publish_$type.yml"
     done

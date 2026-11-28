@@ -1,0 +1,99 @@
+name: Wrangle Rust Lockfile
+description: |
+  Gives every job of a crate build the same Cargo.lock. `mode: generate`
+  uses the committed lockfile when there is one; otherwise it resolves one
+  with Cargo's min-publish-age cooldown and uploads it. `mode: restore`
+  places that uploaded lockfile into another job's checkout. Runs no
+  dependency code. See build/actions/rust/SPEC.md "Lockfile".
+
+inputs:
+  mode:
+    description: "generate or restore."
+    required: true
+  path:
+    description: "Relative path to the directory holding the workspace Cargo.lock"
+    required: false
+    default: "."
+  shortname:
+    description: "generate: the path-derived shortname namespacing the lockfile artifact."
+    required: false
+    default: ""
+  artifact-name:
+    description: "restore: the artifact-name output of the generate call."
+    required: false
+    default: ""
+  git-exclude:
+    description: "restore: list the placed lockfile in .git/info/exclude so Cargo does not see a dirty tree."
+    required: false
+    default: "true"
+
+outputs:
+  generated:
+    description: "generate: true when the repo commits no Cargo.lock and one was resolved."
+    value: ${{ steps.generate.outputs.generated }}
+  artifact-name:
+    description: "generate: name of the uploaded lockfile artifact (only uploaded when generated is true)."
+    value: ${{ steps.name.outputs.artifact }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Validate inputs
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        [[ "$INPUT_MODE" == "generate" || "$INPUT_MODE" == "restore" ]] || { printf 'Error: invalid mode: %s\n' "$INPUT_MODE" >&2; exit 1; }
+        "${{ github.action_path }}/../validate_inputs.sh" "$INPUT_PATH" "" enabled optional
+
+    - name: Name the lockfile artifact
+      id: name
+      if: inputs.mode == 'generate'
+      shell: bash
+      env:
+        SHORTNAME: ${{ inputs.shortname }}
+        WRANGLE_ROOT: ${{ github.action_path }}/../../../..
+      run: |
+        set -euo pipefail
+        source "$WRANGLE_ROOT/lib/shortname.sh"
+        printf 'artifact=%s\n' "$(artifact_name internal-crate-lockfile "$SHORTNAME")" >> "$GITHUB_OUTPUT"
+
+    - name: Resolve the lockfile
+      id: generate
+      if: inputs.mode == 'generate'
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        OUT_DIR: ${{ runner.temp }}/wrangle-lockfile
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/generate_lockfile.sh" "$INPUT_PATH" "$OUT_DIR"
+
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      if: inputs.mode == 'generate' && steps.generate.outputs.generated == 'true'
+      with:
+        name: ${{ steps.name.outputs.artifact }}
+        path: ${{ runner.temp }}/wrangle-lockfile/Cargo.lock
+        if-no-files-found: error
+        retention-days: 1
+
+    - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      if: inputs.mode == 'restore'
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ runner.temp }}/wrangle-lockfile
+
+    - name: Place the lockfile
+      if: inputs.mode == 'restore'
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        LOCKFILE: ${{ runner.temp }}/wrangle-lockfile/Cargo.lock
+        GIT_EXCLUDE: ${{ inputs.git-exclude }}
+        WRANGLE_ROOT: ${{ github.action_path }}/../../../..
+      run: |
+        set -euo pipefail
+        "$WRANGLE_ROOT/lib/cargo_package.sh" place-lockfile "$INPUT_PATH" "$LOCKFILE" "$GIT_EXCLUDE"

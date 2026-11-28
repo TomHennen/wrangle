@@ -1,0 +1,61 @@
+name: Wrangle Rust Checks
+description: |
+  Run a Rust project's pre-build quality gates: `cargo fetch --locked` with
+  the network on, then `cargo fmt --check` and `cargo test` with Cargo
+  offline. Builds, packages, and publishes nothing. Tests and build scripts
+  run arbitrary code, so call this from a job holding only `contents: read`.
+
+inputs:
+  path:
+    description: "Relative path to the directory holding the workspace Cargo.lock"
+    required: false
+    default: "."
+  package:
+    description: "Workspace member to check. Empty checks the workspace's default members."
+    required: false
+    default: ""
+  run-fmt-check:
+    description: "Whether to run `cargo fmt --check`."
+    required: false
+    default: "true"
+  cache:
+    description: |
+      "enabled" restores and saves the Cargo registry and target/ caches;
+      "disabled" uses none. The reusable workflow disables it for release
+      builds: Cargo trusts extracted sources and target/ on reuse.
+    required: false
+    default: "enabled"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Validate inputs
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        INPUT_CACHE: ${{ inputs.cache }}
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../validate_inputs.sh" "$INPUT_PATH" "$INPUT_PACKAGE" "$INPUT_CACHE"
+
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.cache == 'enabled'
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          ${{ inputs.path }}/target
+        key: wrangle-rust-checks-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.path)) }}
+
+    - name: Run quality checks
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        RUN_FMT: ${{ inputs.run-fmt-check }}
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/run_checks.sh" "$INPUT_PATH" "$INPUT_PACKAGE" "$RUN_FMT"

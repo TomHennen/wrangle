@@ -1,0 +1,355 @@
+name: "Build and test a Rust crate with best practices."
+
+# Build + SLSA provenance reusable workflow. Publishing to crates.io is NOT
+# included: crates.io Trusted Publishing matches the caller's workflow
+# filename, so the publish job lives in the adopter's workflow and calls
+# actions/publish-crate. See build/actions/rust/SPEC.md.
+
+on:
+  workflow_call:
+    inputs:
+      path:
+        description: "Relative path to the directory holding the workspace Cargo.lock (the workspace root)"
+        required: false
+        type: string
+        default: "."
+      package:
+        description: "Workspace member to build. Empty builds the workspace's single default member."
+        required: false
+        type: string
+        default: ""
+      run-tests:
+        description: "Whether to run the checks job (cargo fmt --check, cargo test) before building"
+        required: false
+        type: boolean
+        default: true
+      run-fmt-check:
+        description: "Whether the checks job runs `cargo fmt --check`"
+        required: false
+        type: boolean
+        default: true
+      release-events:
+        description: |
+          Which events should trigger release-time actions (SLSA provenance,
+          verification, and — in the caller's publish job — crates.io publish).
+          One of:
+            - non-pull-request (default): every event except pull_request*.
+            - tag-only: push to refs/tags/* only.
+            - main-and-tags: push to refs/heads/main or refs/tags/*.
+            - <comma-separated event_name list>: matches if github.event_name
+              is in the list. See actions/prep/release_gate.sh for full vocabulary.
+        required: false
+        type: string
+        default: non-pull-request
+      ref:
+        description: |
+          Git ref to check out for the build. If empty (default), uses
+          the triggering commit SHA (github.sha).
+        required: false
+        type: string
+        default: ""
+      scan-tools:
+        description: |
+          Space-separated source-scan tools (suffix :info for
+          non-blocking). A load-bearing (:fail) finding fails the run,
+          blocking the caller's publish. Empty string disables scanning.
+        required: false
+        type: string
+        default: "osv zizmor scorecard:info dependency-review wrangle-lint"
+      policy:
+        description: |
+          wrangle PolicySet the release is verified against (path under
+          policies/ or an ampel locator). Default wrangle-default-crate-v1
+          requires provenance + SBOM + clean osv/zizmor/wrangle-lint scans;
+          adopters who drop any of those from scan-tools must pass a lighter
+          policy (e.g. policies/wrangle-provenance-crate-v1.hjson).
+        required: false
+        type: string
+        default: policies/wrangle-default-crate-v1.hjson
+      sbom-tool:
+        description: "Wrangle's default SBOM tool, or one you define yourself in `.wrangle/tools.json`."
+        required: false
+        type: string
+        default: sbom
+      attest-and-verify:
+        description: |
+          enabled (default): sign and verify SLSA provenance + a VSA for the
+          release. disabled: publish the release unattested (tests and scans
+          still gate it) — use on private repos, which can't attest (#600).
+        required: false
+        type: string
+        default: enabled
+    outputs:
+      version:
+        description: "The crate version that was built"
+        value: ${{ jobs.build.outputs.version }}
+      resource-uri:
+        description: "The purl the VSA's resourceUri names (pkg:cargo/<name>@<version>). Pipe into actions/publish-crate's resource-uri input."
+        value: ${{ jobs.build.outputs.resource-uri }}
+      digest:
+        description: "SHA-256 of the built .crate — the checksum crates.io and consumers' Cargo.lock record"
+        value: ${{ jobs.build.outputs.digest }}
+      toolchain:
+        description: "The Cargo version that packaged the crate. Pipe into actions/publish-crate's toolchain input."
+        value: ${{ jobs.build.outputs.toolchain }}
+      commit:
+        description: "The commit that was built. Pipe into actions/publish-crate's ref input."
+        value: ${{ jobs.build.outputs.commit }}
+      dist-artifact-name:
+        description: "Name of the uploaded artifact holding the .crate"
+        value: ${{ jobs.prep.outputs.dist }}
+      metadata-artifact-name:
+        description: "Name of the unified metadata workflow artifact. Format: `crate-metadata[-<shortname>]`. Contents and layout: docs/metadata_layout.md."
+        value: ${{ jobs.prep.outputs.metadata }}
+      should-release:
+        description: |
+          "true" if the current event matches release-events and the caller
+          should perform release-time actions (publish); "false" otherwise.
+          Wrangle gates the attest and verify jobs on this internally; the
+          caller's publish job should gate on it too.
+        value: ${{ jobs.prep.outputs.should-release }}
+
+jobs:
+  # MUST stay first under `jobs:`: prep's guard refuses unsafe triggers
+  # before any other job runs, and every job `needs: [prep]`.
+  # docs/SPEC.md#trigger-model.
+  prep:
+    runs-on: ubuntu-latest
+    permissions: {}    # guard/gate/names read env only — no workspace, no API, no secrets
+    outputs:
+      should-release: ${{ steps.prep.outputs.should-release }}
+      should-attest: ${{ steps.prep.outputs.should-attest }}
+      shortname: ${{ steps.prep.outputs.shortname }}
+      dist: ${{ steps.prep.outputs.dist }}
+      scan: ${{ steps.prep.outputs.scan }}
+      metadata: ${{ steps.prep.outputs.metadata }}
+      metadata-pre: ${{ steps.prep.outputs.metadata-pre }}
+    steps:
+      - uses: $/actions/prep
+        id: prep
+        with:
+          build-type: crate
+          path: ${{ inputs.path }}
+          release-events: ${{ inputs.release-events }}
+          attest-and-verify: ${{ inputs.attest-and-verify }}
+
+  # One lockfile for every later job: the committed Cargo.lock, or one resolved
+  # here with min-publish-age and handed on as an artifact. Runs no dependency code.
+  lockfile:
+    needs: [prep]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      generated: ${{ steps.lockfile.outputs.generated }}
+      artifact: ${{ steps.lockfile.outputs.artifact-name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || '' }}
+
+      - uses: $/build/actions/rust/lockfile
+        id: lockfile
+        with:
+          mode: generate
+          path: ${{ inputs.path }}
+          shortname: ${{ needs.prep.outputs.shortname }}
+
+  # Source scan. A load-bearing (:fail) finding fails this job, which blocks
+  # the build on release events (see build.if).
+  scan:
+    needs: [prep, lockfile]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ inputs.scan-tools != '' }}
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || '' }}
+
+      # Not git-excluded here: this job never packages, and osv-scanner skips git-ignored files.
+      - uses: $/build/actions/rust/lockfile
+        if: ${{ inputs.scan-tools != '' && needs.lockfile.outputs.generated == 'true' }}
+        with:
+          mode: restore
+          path: ${{ inputs.path }}
+          artifact-name: ${{ needs.lockfile.outputs.artifact }}
+          git-exclude: "false"
+
+      - uses: $/actions/scan
+        if: ${{ inputs.scan-tools != '' }}
+        with:
+          tools: ${{ inputs.scan-tools }}
+          # The build job folds this into the unified crate-metadata.
+          artifact-name: ${{ needs.prep.outputs.scan }}
+          retention-days: 1
+
+  # Tests and build scripts run arbitrary code, so this job holds contents: read only.
+  checks:
+    if: ${{ inputs.run-tests }}
+    needs: [prep, lockfile]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || '' }}
+
+      - uses: $/build/actions/rust/lockfile
+        if: ${{ needs.lockfile.outputs.generated == 'true' }}
+        with:
+          mode: restore
+          path: ${{ inputs.path }}
+          artifact-name: ${{ needs.lockfile.outputs.artifact }}
+
+      - uses: $/build/actions/rust/checks
+        with:
+          path: ${{ inputs.path }}
+          package: ${{ inputs.package }}
+          run-fmt-check: ${{ inputs.run-fmt-check }}
+          # Cargo trusts extracted sources and target/ on reuse, so release
+          # builds run cache-free; PR builds produce no provenance.
+          cache: ${{ needs.prep.outputs.should-release == 'true' && 'disabled' || 'enabled' }}
+
+  # Package, then compile the packaged crate. The verifying build runs
+  # dependency code, so this job holds no credential. The explicit if: lets a
+  # skipped checks job (run-tests: false) through.
+  build:
+    needs: [prep, lockfile, checks, scan]
+    if: >
+      always() && !cancelled() &&
+      needs.prep.result == 'success' &&
+      needs.lockfile.result == 'success' &&
+      (needs.checks.result == 'success' || needs.checks.result == 'skipped') &&
+      (needs.scan.result == 'success' || needs.prep.outputs.should-release != 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read    # minimal — no OIDC, no publish
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      digest: ${{ steps.build.outputs.digest }}
+      toolchain: ${{ steps.build.outputs.toolchain }}
+      commit: ${{ steps.commit.outputs.commit }}
+      resource-uri: pkg:cargo/${{ steps.build.outputs.name }}@${{ steps.build.outputs.version }}
+      # JSON array of dist filenames the verify job binds one VSA to each.
+      dist-files: ${{ steps.distfiles.outputs.files }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || '' }}
+
+      - id: commit
+        shell: bash
+        run: printf 'commit=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: $/build/actions/rust/lockfile
+        if: ${{ needs.lockfile.outputs.generated == 'true' }}
+        with:
+          mode: restore
+          path: ${{ inputs.path }}
+          artifact-name: ${{ needs.lockfile.outputs.artifact }}
+
+      - uses: $/build/actions/rust/crate
+        id: build
+        with:
+          path: ${{ inputs.path }}
+          package: ${{ inputs.package }}
+          cache: ${{ needs.prep.outputs.should-release == 'true' && 'disabled' || 'enabled' }}
+          sbom-tool: ${{ inputs.sbom-tool }}
+
+      - id: distfiles
+        shell: bash
+        env:
+          CRATE_FILE: ${{ steps.build.outputs.crate-file }}
+        run: printf 'files=%s\n' "$(jq -cn --arg f "$CRATE_FILE" '[$f]')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ needs.prep.outputs.dist }}
+          path: ${{ steps.build.outputs.dist-dir }}/
+          if-no-files-found: error
+
+      # Fold the untrusted scan job's output into the metadata dir as inert data.
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: ${{ inputs.scan-tools != '' }}
+        continue-on-error: true   # scan upload is best-effort (continue-on-error in the scan job)
+        with:
+          name: ${{ needs.prep.outputs.scan }}
+          path: ${{ steps.build.outputs.metadata-dir }}/scan/
+
+      # On an attested release the verify job appends the signed bundle and owns
+      # the final metadata upload; otherwise this sbom + scan/ is the final artifact.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ needs.prep.outputs.should-attest == 'true' && needs.prep.outputs.metadata-pre || needs.prep.outputs.metadata }}
+          path: ${{ steps.build.outputs.metadata-dir }}/
+          if-no-files-found: error
+
+  # SLSA L3 build provenance over the .crate via GitHub's attestation API,
+  # naming THIS reusable workflow as builder.id, plus the signed SBOM + scan
+  # metadata. The always() form keeps a skipped checks job from skipping it.
+  attest:
+    if: >
+      always() && !cancelled() &&
+      needs.prep.outputs.should-attest == 'true' &&
+      needs.build.result == 'success'
+    needs: [prep, build]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write       # OIDC for Sigstore keyless signing
+      attestations: write   # write the attestation to GitHub's store
+      contents: read        # download-artifact reads the same-run dist
+    steps:
+      - uses: $/actions/attest_provenance
+        with:
+          build-type: crate
+          shortname: ${{ needs.prep.outputs.shortname }}
+          subject-path: dist/*.crate
+
+  # Evaluate the policy and emit one signed VSA over the .crate digest. A
+  # FAILED policy fails the step and blocks the caller's publish.
+  verify:
+    if: >
+      always() && !cancelled() &&
+      needs.prep.outputs.should-attest == 'true' &&
+      needs.attest.result == 'success'
+    needs: [prep, build, attest]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write       # wrangle-attest keyless-signs the VSA via this workflow's OIDC identity
+      attestations: write   # post the VSA to the GitHub attestation store
+    steps:
+      - uses: $/actions/verify_release
+        with:
+          build-type: crate
+          shortname: ${{ needs.prep.outputs.shortname }}
+          dist-files: ${{ needs.build.outputs.dist-files }}
+          policy: ${{ inputs.policy }}
+          context: buildPoint:git+https://github.com/${{ github.repository }},vsa.resourceUri:${{ needs.build.outputs.resource-uri }}
+
+  # Least-privileged publish of the GitHub release: sole contents:write job, no
+  # signing scopes (the crates.io publish stays in the adopter's workflow).
+  publish:
+    if: >
+      always() && !cancelled() &&
+      needs.prep.outputs.should-release == 'true' &&
+      needs.build.result == 'success' &&
+      (needs.prep.outputs.should-attest != 'true' || needs.verify.result == 'success')
+    needs: [prep, build, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the release if absent and upload the asset set
+    steps:
+      - uses: $/actions/publish_release
+        with:
+          build-type: crate
+          shortname: ${{ needs.prep.outputs.shortname }}
+          attest-and-verify: ${{ inputs.attest-and-verify }}

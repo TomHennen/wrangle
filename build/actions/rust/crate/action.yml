@@ -1,0 +1,128 @@
+name: Wrangle Crate Build
+description: |
+  Package one Rust crate into the `.crate` crates.io would serve, prove it
+  compiles from exactly the files it ships, and generate an SBOM. Packaging
+  runs no dependency code; the verifying build does, so call this from a job
+  holding only `contents: read`. Provenance and publishing live in the
+  reusable workflow and the adopter's publish job.
+
+inputs:
+  path:
+    description: "Relative path to the directory holding the workspace Cargo.lock"
+    required: false
+    default: "."
+  package:
+    description: "Workspace member to package. Empty packages the workspace's single default member."
+    required: false
+    default: ""
+  cache:
+    description: |
+      "enabled" restores and saves the Cargo registry download cache;
+      "disabled" uses none. The reusable workflow disables it for release
+      builds.
+    required: false
+    default: "enabled"
+  sbom-tool:
+    description: "Wrangle's default SBOM tool, or one you define yourself in `.wrangle/tools.json`."
+    required: false
+    default: "sbom"
+
+outputs:
+  name:
+    description: "The crate name"
+    value: ${{ steps.package.outputs.name }}
+  version:
+    description: "The crate version"
+    value: ${{ steps.package.outputs.version }}
+  crate-file:
+    description: "Basename of the packaged .crate"
+    value: ${{ steps.package.outputs.crate-file }}
+  digest:
+    description: "SHA-256 of the .crate, the value crates.io records as cksum"
+    value: ${{ steps.package.outputs.digest }}
+  toolchain:
+    description: "The Cargo version that packaged the crate; repackaging needs the same one to reproduce the digest"
+    value: ${{ steps.package.outputs.toolchain }}
+  dist-dir:
+    description: "Directory holding the packaged .crate"
+    value: ${{ runner.temp }}/wrangle-crate-dist
+  shortname:
+    description: "Path-derived short name for artifact namespacing"
+    value: ${{ steps.package.outputs.shortname }}
+  metadata-dir:
+    description: "Path to the metadata directory (relative to the workspace) containing the SBOM"
+    value: ${{ steps.package.outputs.metadata-dir }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Validate inputs
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        INPUT_CACHE: ${{ inputs.cache }}
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../validate_inputs.sh" "$INPUT_PATH" "$INPUT_PACKAGE" "$INPUT_CACHE"
+
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.cache == 'enabled'
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: wrangle-rust-crate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.path)) }}
+
+    # Nothing may be written into the checkout before this step: Cargo fails
+    # packaging on an untracked file.
+    - name: Package the crate
+      id: package
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        DIST_DIR: ${{ runner.temp }}/wrangle-crate-dist
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/package_crate.sh" "$INPUT_PATH" "$INPUT_PACKAGE" "$DIST_DIR"
+
+    - name: Verifying build
+      shell: bash
+      env:
+        CRATE: ${{ runner.temp }}/wrangle-crate-dist/${{ steps.package.outputs.crate-file }}
+        INPUT_PATH: ${{ inputs.path }}
+        WORK_DIR: ${{ runner.temp }}/wrangle-crate-verify
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/verify_build.sh" "$CRATE" "$INPUT_PATH" "$WORK_DIR"
+
+    - name: Generate SBOM
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        METADATA_DIR: ${{ steps.package.outputs.metadata-dir }}
+        GH_TOKEN: ${{ github.token }}
+        WRANGLE_ROOT: ${{ github.action_path }}/../../../..
+        SBOM_TOOL: ${{ inputs.sbom-tool }}
+      run: |
+        set -euo pipefail
+        "$WRANGLE_ROOT/lib/generate_sbom.sh" "$INPUT_PATH" "$METADATA_DIR" "$SBOM_TOOL"
+
+    - name: Generate summary
+      shell: bash
+      env:
+        CRATE_FILE: ${{ steps.package.outputs.crate-file }}
+        DIGEST: ${{ steps.package.outputs.digest }}
+        TOOLCHAIN: ${{ steps.package.outputs.toolchain }}
+      run: |
+        set -euo pipefail
+        {
+            printf '## Crate Build Results\n\n| | |\n|---|---|\n'
+            printf '| **Crate** | `%s` |\n' "$CRATE_FILE"
+            printf '| **SHA-256** | `%s` |\n' "$DIGEST"
+            printf '| **Cargo** | %s |\n' "$TOOLCHAIN"
+        } >> "$GITHUB_STEP_SUMMARY"
