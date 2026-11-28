@@ -1,6 +1,6 @@
 # Wrangle Rust Build Types
 
-**Status:** Phase 1 ecosystem research per [`docs/HOW_TO_ADD_A_BUILD_TYPE.md`](../../../docs/HOW_TO_ADD_A_BUILD_TYPE.md). Nothing here is implemented: no `action.yml`, reusable workflow, example, or fixture exists yet. The load-bearing ecosystem claims were checked against upstream source and on GitHub-hosted runners; the runs are linked under [Evidence](#evidence). Claims not yet proven are listed under [Open questions](#open-questions).
+**Status:** Phase 1 ecosystem research per [`docs/HOW_TO_ADD_A_BUILD_TYPE.md`](../../../docs/HOW_TO_ADD_A_BUILD_TYPE.md). The consumer-side checks are implemented ([`tools/cargo-lock-check/`](../../../tools/cargo-lock-check/SPEC.md), WL007, WL008); the build types are not: no `action.yml`, reusable workflow, example, or fixture exists yet. The load-bearing ecosystem claims were checked against upstream source and on GitHub-hosted runners; the runs are linked under [Evidence](#evidence). Claims not yet proven are listed under [Open questions](#open-questions).
 
 ## Overview
 
@@ -162,12 +162,12 @@ Three checks need the same inputs (the lockfile plus a registry lookup per entry
 | Check | Level | Fires when | Source |
 |---|---|---|---|
 | Foreign source | error | a locked package comes from anything but crates.io and is not allowlisted | the entry's `source` field |
-| Too new | error | a locked version is younger than `min-age` (default 7 days, matching WL005) | `pubtime` in the sparse index, backfilled for every version |
+| Too new | error | a locked version is younger than `min-age-days` (default 7, matching WL005), or has no publish time in the index | `pubtime` in the sparse index, backfilled for every version |
 | Publishing regression | warning | a recent locked version was published with an API token although earlier versions were trusted-published | `trustpub_data` in the crates.io API, `null` for token publishes |
 
 - **"Too new" needs no diff.** It checks every locked entry on every run, so it gates PRs and releases alike, however the lockfile was changed. Old entries pass forever.
-- **Overriding the cooldown.** Adopters can change `min-age` (zero turns the check off), make the whole tool advisory with `cargo-lock-check:info`, or exempt one `name@version` with a required justification in the tool's config file. The per-version exemption is the one that matters: a security fix published today is younger than the cooldown, and waiting it out leaves the vulnerability in place. The same `min-age` and exemptions apply when wrangle generates a lockfile; if a required dependency has no version old enough, generation fails naming the crate, and the adopter exempts it.
-- **"Publishing regression"** is the visible signature of a stolen token. `trustpub_data` is unsigned, so it is a warning, and it only looks at recently published versions: the crates.io API asks for at most one request per second, while the sparse index is unmetered.
+- **Overriding the cooldown.** Adopters can change `min-age-days` (zero turns the check off), make the whole tool advisory with `cargo-lock-check:info`, or exempt one `name@version` with a required justification in the tool's config file, `.wrangle/cargo-lock-check.json`. The per-version exemption is the one that matters: a security fix published today is younger than the cooldown, and waiting it out leaves the vulnerability in place. The same `min-age-days` and exemptions apply when wrangle generates a lockfile; if a required dependency has no version old enough, generation fails naming the crate, and the adopter exempts it.
+- **"Publishing regression"** is the visible signature of a stolen token. `trustpub_data` is unsigned, so it is a warning, and it only looks at versions published in the last 30 days: the crates.io [data-access policy](https://crates.io/data-access) allows at most one API request per second, while the sparse index is unmetered.
 - **This replaces three pieces of the earlier draft:**
   - *`cargo-deny`.* Its source allowlist is a field comparison on `Cargo.lock`. Running it needs `cargo metadata` — a toolchain, a populated `CARGO_HOME`, and egress — which does not fit the adapter contract. Bans and licenses are worth having but are not supply-chain controls wrangle needs to own; adopters can run `cargo deny` themselves.
   - *A PR-diff cooldown checker.* Replaced by the diff-free check above.
@@ -209,7 +209,7 @@ Teams already on cargo-vet lose nothing: its unsigned Trusted Publishing check a
 
 ### Publish-job hygiene
 
-`actions/publish-crate` is the paved path, and the safest publish job is one that only calls it. One lint rule guards hand-rolled jobs — **WL008 (error):** a job that mints a crates.io token (`crates-io-auth-action`, or a `CARGO_REGISTRY_TOKEN` secret) also compiles (`cargo build`, `test`, `clippy`, or `cargo publish` without `--no-verify`) or restores a Cargo cache. wrangle-lint's scope becomes supply-chain configuration generally rather than Dependabot configuration, so its SPEC's Scope section changes with it.
+`actions/publish-crate` is the paved path, and the safest publish job is one that only calls it. One lint rule guards hand-rolled jobs — **WL008 (error):** a job that mints a crates.io token (`crates-io-auth-action`, or a `CARGO_REGISTRY_TOKEN` secret) also compiles (`cargo build`, `test`, `check`, `clippy`, or `cargo publish` without `--no-verify`) or restores a Cargo cache. wrangle-lint's scope becomes supply-chain configuration generally rather than Dependabot configuration, so its SPEC's Scope section changes with it.
 
 ## What wrangle adds
 
@@ -339,7 +339,6 @@ macOS profile:
 - **System prerequisites.** The breakage sample ran with `protoc`, `cmake`, `libclang`, and OpenSSL headers preinstalled, so it does not measure how often adopters need a setup step.
 - **Windows targets.** `cargo auditable build` works on `windows-2025`, but wrangle's helper scripts are untested there (one experiment already tripped on `GITHUB_PATH` needing a Windows-style path). Windows stays out of the documented target list until the fixture proves it.
 - **`requiredLevels` in CEL.** Unproven until a policy test exists.
-- **crates.io API rate policy.** The one-request-per-second figure comes from a summary of [crates.io/data-access](https://crates.io/data-access), not the page itself; confirm before sizing the publishing-regression check.
 - **Sandbox on self-hosted runners.** The wrapper assumes passwordless `sudo`. Without it the job fails closed and the adopter must opt out.
 
 ## Evidence

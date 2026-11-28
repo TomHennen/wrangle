@@ -1,0 +1,240 @@
+{
+  "versions": [
+    {
+      "num": "2.7.0",
+      "created_at": "2026-08-02T03:27:39.038202Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "2.6.0",
+      "created_at": "2026-07-31T15:35:28.838876Z",
+      "yanked": true,
+      "trustpub_data": {
+        "provider": "github",
+        "repository": "bytesize-rs/bytesize",
+        "run_id": "30643504150",
+        "sha": "5c53c89766e5aa8b744e33424aa4562806a78983"
+      }
+    },
+    {
+      "num": "2.5.0",
+      "created_at": "2026-07-31T13:50:35.409862Z",
+      "yanked": true,
+      "trustpub_data": {
+        "provider": "github",
+        "repository": "bytesize-rs/bytesize",
+        "run_id": "30636056116",
+        "sha": "bc000f1f7a6c31f7028fc42b4007f6adfcf8303b"
+      }
+    },
+    {
+      "num": "2.4.2",
+      "created_at": "2026-07-03T12:07:29.616051Z",
+      "yanked": false,
+      "trustpub_data": {
+        "provider": "github",
+        "repository": "bytesize-rs/bytesize",
+        "run_id": "28659491419",
+        "sha": "2f8d196ae1929ed209af901ab7154bf958c0ca6c"
+      }
+    },
+    {
+      "num": "2.4.1",
+      "created_at": "2026-07-03T11:41:32.195019Z",
+      "yanked": false,
+      "trustpub_data": {
+        "provider": "github",
+        "repository": "bytesize-rs/bytesize",
+        "run_id": "28658211173",
+        "sha": "37cf3fcb89231d7c458364a2c00ac83a2825bdcb"
+      }
+    },
+    {
+      "num": "2.4.0",
+      "created_at": "2026-06-13T18:47:31.255002Z",
+      "yanked": false,
+      "trustpub_data": {
+        "provider": "github",
+        "repository": "bytesize-rs/bytesize",
+        "run_id": "27475765495",
+        "sha": "ebf8ed353a3fe5e7c2044b0b180aeaf9bd82f58e"
+      }
+    },
+    {
+      "num": "2.3.1",
+      "created_at": "2025-11-26T17:42:46.090912Z",
+      "yanked": false,
+      "trustpub_data": {
+        "provider": "github",
+        "repository": "bytesize-rs/bytesize",
+        "run_id": "19712653813",
+        "sha": "01217417db306cf1bc7635fe036e21590e0e3eef"
+      }
+    },
+    {
+      "num": "2.3.0",
+      "created_at": "2025-11-20T14:17:18.051435Z",
+      "yanked": false,
+      "trustpub_data": {
+        "provider": "github",
+        "repository": "bytesize-rs/bytesize",
+        "run_id": "19539882557",
+        "sha": "f626cc828debb9042f913a4001b2421eb8fc7e49"
+      }
+    },
+    {
+      "num": "2.2.0",
+      "created_at": "2025-11-10T04:39:23.038082Z",
+      "yanked": false,
+      "trustpub_data": {
+        "provider": "github",
+        "repository": "bytesize-rs/bytesize",
+        "run_id": "19220806134",
+        "sha": "7fec8021dc364e1ee4105344a203fadcf65aaf7b"
+      }
+    },
+    {
+      "num": "2.1.0",
+      "created_at": "2025-09-15T08:39:40.271542Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "1.3.3",
+      "created_at": "2025-03-31T06:28:27.893646Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "2.0.1",
+      "created_at": "2025-02-28T06:24:42.724961Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "2.0.0",
+      "created_at": "2025-02-24T21:55:30.019504Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "2.0.0-beta.1",
+      "created_at": "2025-02-23T17:34:20.472776Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "1.3.2",
+      "created_at": "2025-02-11T03:49:27.546250Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "1.3.1",
+      "created_at": "2025-02-10T21:35:28.662780Z",
+      "yanked": true,
+      "trustpub_data": null
+    },
+    {
+      "num": "1.3.0",
+      "created_at": "2023-08-23T21:08:26.249825Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "1.2.0",
+      "created_at": "2023-02-24T08:10:13.340112Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "1.1.0",
+      "created_at": "2021-07-30T22:00:35.202285Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "1.0.2",
+      "created_at": "2021-07-30T21:55:28.396378Z",
+      "yanked": true,
+      "trustpub_data": null
+    },
+    {
+      "num": "1.0.1",
+      "created_at": "2020-05-22T23:33:13.397949Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "1.0.0",
+      "created_at": "2018-06-28T21:28:26.091471Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "0.2.4",
+      "created_at": "2018-05-08T23:25:00.044368Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "0.2.3",
+      "created_at": "2018-05-06T15:53:02.636332Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "0.2.2",
+      "created_at": "2018-05-06T06:50:17.277269Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "0.2.1",
+      "created_at": "2018-05-06T05:42:11.356536Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "0.2.0",
+      "created_at": "2018-03-24T09:09:18.456893Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "0.1.3",
+      "created_at": "2016-11-13T02:24:39.798856Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "0.1.2",
+      "created_at": "2016-11-13T01:49:12.656664Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "0.1.1",
+      "created_at": "2015-09-20T11:04:24.894817Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "0.1.0",
+      "created_at": "2015-09-20T10:57:23.212683Z",
+      "yanked": false,
+      "trustpub_data": null
+    },
+    {
+      "num": "0.0.1",
+      "created_at": "2015-04-19T04:55:38.934682Z",
+      "yanked": false,
+      "trustpub_data": null
+    }
+  ],
+  "meta": {
+    "total": 32,
+    "next_page": null
+  }
+}

@@ -797,7 +797,8 @@ This is the entire file an adopter needs. No secrets, no configuration, no depen
 | [Zizmor](https://github.com/zizmorcore/zizmor) | Adapter (containerized) | Security-focused linting of GitHub Actions workflows |
 | [OSSF Scorecard](https://scorecard.dev/) | Action (wraps `ossf/scorecard-action`) | Assesses repo security health across 18+ categories |
 | [Dependency Review](https://github.com/actions/dependency-review-action) | Action (wraps `actions/dependency-review-action`) | PR-time gate: blocks PRs that introduce known-vulnerable dependencies. Runs on `pull_request` events only |
-| wrangle-lint | Adapter (first-party Go) | Audits the adopter's `.github/dependabot.yml` for config footguns that silently defeat dependency hygiene (see `tools/wrangle-lint/SPEC.md`) |
+| wrangle-lint | Adapter (first-party Go) | Audits the adopter's supply-chain configuration (`.github/dependabot.yml`, crates.io publish jobs) for footguns that silently defeat dependency hygiene (see `tools/wrangle-lint/SPEC.md`) |
+| cargo-lock-check | Adapter (first-party Go) | Checks every `Cargo.lock` against crates.io: foreign sources, versions inside the adoption delay, token publishes after trusted ones (see `tools/cargo-lock-check/SPEC.md`). Opt-in, not in the default `tools` list |
 
 ### Two Tool Patterns
 
@@ -877,6 +878,8 @@ Each tool's detailed specification lives in `tools/<name>/SPEC.md` alongside the
 | Zizmor | Adapter | `:fail` | [`tools/zizmor/SPEC.md`](../tools/zizmor/SPEC.md) |
 | OSSF Scorecard | Action | `:info` | [`tools/scorecard/SPEC.md`](../tools/scorecard/SPEC.md) |
 | Dependency Review | Action | `:fail` | [`tools/dependency-review/SPEC.md`](../tools/dependency-review/SPEC.md) |
+| wrangle-lint | Adapter | `:fail` | [`tools/wrangle-lint/SPEC.md`](../tools/wrangle-lint/SPEC.md) |
+| cargo-lock-check | Adapter | `:fail` | [`tools/cargo-lock-check/SPEC.md`](../tools/cargo-lock-check/SPEC.md) |
 
 ### Metadata Directory
 

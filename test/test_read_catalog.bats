@@ -124,3 +124,12 @@ teardown() {
     run "$READER" "$ORIG_DIR/tools/catalog.json" wrangle-lint secret
     [ -z "$output" ]
 }
+
+@test "read_catalog: the shipped catalog grants cargo-lock-check egress and no secret" {
+    run "$READER" "$ORIG_DIR/tools/catalog.json" cargo-lock-check kind
+    [ "$output" = "scan" ]
+    run "$READER" "$ORIG_DIR/tools/catalog.json" cargo-lock-check network
+    [ "$output" = "egress" ]
+    run "$READER" "$ORIG_DIR/tools/catalog.json" cargo-lock-check secret
+    [ -z "$output" ]
+}

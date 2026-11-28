@@ -179,6 +179,14 @@ runs:
         sarif_file: ${{ github.workspace }}/.wrangle/metadata/osv/output.sarif
         category: wrangle/osv
 
+    - name: Upload cargo-lock-check SARIF
+      if: always() && contains(inputs.tools, 'cargo-lock-check')
+      uses: github/codeql-action/upload-sarif@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4.38.2
+      continue-on-error: true
+      with:
+        sarif_file: ${{ github.workspace }}/.wrangle/metadata/cargo-lock-check/output.sarif
+        category: wrangle/cargo-lock-check
+
     - name: Upload wrangle-lint SARIF
       if: always() && contains(inputs.tools, 'wrangle-lint')
       uses: github/codeql-action/upload-sarif@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4.38.2
