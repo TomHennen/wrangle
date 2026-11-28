@@ -93,7 +93,10 @@ prepare() {
     local lock_dir
     lock_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/wrangle-crate-lock.XXXXXX")"
     tar -xzf "$crate" -O "$(crate_name)-$(crate_version)/Cargo.lock" > "$lock_dir/Cargo.lock"
-    place_lockfile "$INPUT_PATH" "$lock_dir/Cargo.lock" true
+    place_lockfile "$INPUT_PATH" "$lock_dir/Cargo.lock"
+    # The embedded lockfile covers this crate only; Cargo adds the other
+    # workspace members' entries and keeps the existing ones.
+    ( cd "$INPUT_PATH" && CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="7 days" cargo metadata --format-version 1 > /dev/null )
 }
 
 precheck() {

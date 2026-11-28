@@ -103,10 +103,17 @@ write_index() {
 @test "publish-crate: without a committed Cargo.lock the pre-check uses the one in the verified .crate" {
     need_cargo
     wrangle_crate_fixture "$FIX"
+    # A second workspace member: the lockfile embedded in the .crate omits it.
+    mkdir -p "$FIX/other/src"
+    printf '[package]\nname = "wr-other"\nversion = "0.1.0"\nedition = "2021"\n' > "$FIX/other/Cargo.toml"
+    : > "$FIX/other/src/lib.rs"
+    printf '\n[workspace]\nmembers = ["other"]\n' >> "$FIX/Cargo.toml"
+    git -C "$FIX" add -A
+    git -C "$FIX" -c user.email=test@example.com -c user.name=test commit -qm workspace
     ( cd "$FIX" && cargo generate-lockfile )
     mv "$FIX/Cargo.lock" "$BATS_TEST_TMPDIR/Cargo.lock"
     "$REPO_ROOT/lib/cargo_package.sh" place-lockfile "$FIX" "$BATS_TEST_TMPDIR/Cargo.lock"
-    cp "$("$REPO_ROOT/lib/cargo_package.sh" package "$FIX")" "$DIST_DIR/"
+    cp "$("$REPO_ROOT/lib/cargo_package.sh" package "$FIX" wr-fixture)" "$DIST_DIR/"
     TOOLCHAIN="$(cargo --version | cut -d' ' -f2)"
     git clone -q "$FIX" "$BATS_TEST_TMPDIR/checkout"
     cd "$BATS_TEST_TMPDIR/checkout"

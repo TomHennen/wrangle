@@ -3,7 +3,8 @@ description: |
   Gives every job of a crate build the same Cargo.lock. `mode: generate`
   uses the committed lockfile when there is one; otherwise it resolves one
   with Cargo's min-publish-age cooldown and uploads it. `mode: restore`
-  places that uploaded lockfile into another job's checkout. Runs no
+  places that uploaded lockfile into another job's checkout and lists it in
+  .git/info/exclude, so packaging does not see a dirty tree. Runs no
   dependency code. See build/actions/rust/SPEC.md "Lockfile".
 
 inputs:
@@ -22,10 +23,6 @@ inputs:
     description: "restore: the artifact-name output of the generate call."
     required: false
     default: ""
-  git-exclude:
-    description: "restore: list the placed lockfile in .git/info/exclude so Cargo does not see a dirty tree."
-    required: false
-    default: "true"
 
 outputs:
   generated:
@@ -92,8 +89,7 @@ runs:
       env:
         INPUT_PATH: ${{ inputs.path }}
         LOCKFILE: ${{ runner.temp }}/wrangle-lockfile/Cargo.lock
-        GIT_EXCLUDE: ${{ inputs.git-exclude }}
         WRANGLE_ROOT: ${{ github.action_path }}/../../../..
       run: |
         set -euo pipefail
-        "$WRANGLE_ROOT/lib/cargo_package.sh" place-lockfile "$INPUT_PATH" "$LOCKFILE" "$GIT_EXCLUDE"
+        "$WRANGLE_ROOT/lib/cargo_package.sh" place-lockfile "$INPUT_PATH" "$LOCKFILE"

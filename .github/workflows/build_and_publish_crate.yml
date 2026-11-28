@@ -172,14 +172,12 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref || '' }}
 
-      # Not git-excluded here: this job never packages, and osv-scanner skips git-ignored files.
       - uses: $/build/actions/rust/lockfile
         if: ${{ inputs.scan-tools != '' && needs.lockfile.outputs.generated == 'true' }}
         with:
           mode: restore
           path: ${{ inputs.path }}
           artifact-name: ${{ needs.lockfile.outputs.artifact }}
-          git-exclude: "false"
 
       - uses: $/actions/scan
         if: ${{ inputs.scan-tools != '' }}

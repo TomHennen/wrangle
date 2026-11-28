@@ -4,7 +4,7 @@
 #
 # Usage: cargo_package.sh package <path> [<package>]       prints the .crate path
 #        cargo_package.sh identity <path> [<package>]      prints <name>\t<version>\t<target_dir>
-#        cargo_package.sh place-lockfile <path> <lockfile> [<git-exclude: true|false>]
+#        cargo_package.sh place-lockfile <path> <lockfile>
 
 set -euo pipefail
 set -f
@@ -53,7 +53,7 @@ cargo_package_crate() {
 }
 
 place_lockfile() {
-    local path="$1" lockfile="$2" git_exclude="${3:-true}"
+    local path="$1" lockfile="$2"
     if [[ ! -f "$lockfile" ]]; then
         printf 'wrangle: no lockfile at %s\n' "$lockfile" >&2
         return 1
@@ -63,7 +63,6 @@ place_lockfile() {
         return 1
     fi
     cp "$lockfile" "$path/Cargo.lock"
-    [[ "$git_exclude" == "true" ]] || return 0
     local git_dir prefix
     git_dir="$(git -C "$path" rev-parse --absolute-git-dir)"
     prefix="$(git -C "$path" rev-parse --show-prefix)"
@@ -83,8 +82,8 @@ main() {
             cargo_package_identity "$2" "${3:-}"
             ;;
         place-lockfile)
-            [[ $# -ge 3 && $# -le 4 ]] || { printf 'Usage: %s place-lockfile <path> <lockfile> [true|false]\n' "$0" >&2; exit 1; }
-            place_lockfile "$2" "$3" "${4:-true}"
+            [[ $# -eq 3 ]] || { printf 'Usage: %s place-lockfile <path> <lockfile>\n' "$0" >&2; exit 1; }
+            place_lockfile "$2" "$3"
             ;;
         *)
             printf 'Usage: %s <package|identity|place-lockfile> ...\n' "$0" >&2
