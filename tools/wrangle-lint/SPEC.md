@@ -1,10 +1,10 @@
 # wrangle-lint — Tool Specification
 
-Audits an adopter repo's **configuration** for footguns that silently defeat
-dependency hygiene — distinct from the security scanners (osv/zizmor/scorecard
-check the adopter's code and workflows; this checks whether the surrounding
-config is wired up). The checks are universal Dependabot best practices, not
-wrangle-specific policy (see [Scope](#scope)).
+Audits an adopter repo's **supply-chain configuration** for footguns that
+silently defeat dependency hygiene — distinct from the security scanners
+(osv/zizmor/scorecard check the adopter's code and workflows; this checks
+whether the surrounding config is wired up). It covers Dependabot configuration
+and crates.io publish jobs (see [Scope](#scope)).
 
 | Property | Value |
 |----------|-------|
@@ -25,13 +25,34 @@ wrangle-specific policy (see [Scope](#scope)).
 | WL004 | error | A composite `action.yml` directory in the repo is absent from the `github-actions` `directories` — its pins drift from the workflow copies |
 | WL005 | warning | An updates entry has no `cooldown.default-days >= 7` — bumps land before the community can surface a supply-chain attack (7 days is a recommended baseline) |
 | WL006 | error | Workflows under `.github/workflows` pin actions with `uses:`, but no `github-actions` ecosystem is configured — those action pins never get update PRs |
+| WL007 | error | A workflow calls a wrangle Rust build workflow (`build_and_publish_crate.yml` / `build_and_publish_rustbin.yml`), but no `cargo` ecosystem is configured — `Cargo.lock` never gets update PRs |
+| WL008 | error | A job that obtains a crates.io token also compiles or restores a Cargo cache — dependency build scripts and proc macros run where the token can be stolen |
+
+### WL008 detail
+
+A job **obtains a token** when it runs `rust-lang/crates-io-auth-action`, has
+`CARGO_REGISTRY_TOKEN` in its `env` (workflow, job, or step level), or
+references `secrets.CARGO_REGISTRY_TOKEN` anywhere.
+
+Each step of such a job is flagged when it:
+
+- runs `cargo build`, `test`, `check`, or `clippy` (also behind `+toolchain`
+  or `cargo auditable`), or `cargo publish` without `--no-verify`; or
+- restores a Cargo cache: `Swatinem/rust-cache`,
+  `mozilla-actions/sccache-action`, `actions-rust-lang/setup-rust-toolchain`
+  without `cache: false`, or `actions/cache` (or `/restore`) whose `path`
+  names a `cargo` or `target` directory.
+
+WL008 runs whether or not a Dependabot config exists.
 
 ## Scope
 
-Every rule is a **universal** Dependabot configuration best practice — none is
-wrangle-specific. The only wrangle-specific choice is the **posture**: the tool
-runs at `:fail` by default, so a footgun blocks the check. Adopters soften that
-two ways:
+The tool checks supply-chain configuration generally: whether the repository's
+dependency-update and publish setup undoes the protections the build relies on.
+WL001–WL006 are universal Dependabot best practices and WL008 is a universal
+crates.io publishing practice; WL007 is the one rule keyed on a wrangle
+workflow. The **posture** is wrangle's choice: the tool runs at `:fail` by
+default, so a footgun blocks the check. Adopters soften that two ways:
 
 - set `wrangle-lint:info` in the scan `tools` list to make all findings
   advisory, or
@@ -42,7 +63,7 @@ two ways:
 
 Rule-logic coverage (every rule, suppression, alias/multi-doc edge cases,
 malformed-fails-closed, dogfood) and `run()` end-to-end are in the Go tests
-(`main_test.go`, run by `make gotest`). The bats suite drives `adapter.sh`
+(`main_test.go` and `rust_test.go`, run by `make gotest`). The bats suite drives `adapter.sh`
 against a PATH shim to pin the wrapper contract (exit-code mapping, SARIF
 validity, argument handling) — the shim can emit the invalid-SARIF and
 tool-error cases a real scanner never produces on demand.
@@ -52,6 +73,10 @@ tool-error cases a real scanner never produces on demand.
 - WL006 flags a missing `github-actions` ecosystem when workflows pin actions;
   inferring *other* missing ecosystems from build workflows or manifests (e.g.
   `build_and_publish_npm` but no `npm` entry) is still tracked in #409.
+- WL008 reads `run:` scripts as text, one command per line or `&&`/`;`
+  segment. It does not see cargo invoked through a script, `make`, or another
+  action, `cargo install`/`cargo run`, or a global flag that takes a separate
+  value before the subcommand (`cargo --config x build`).
 - A *missing* `.github/dependabot.yml` has no line to anchor a comment to and is
   not inline-suppressible; the present-but-no-`updates` variant is (it's a real
   file), as is every other finding.

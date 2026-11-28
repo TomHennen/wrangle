@@ -1,8 +1,8 @@
-// Command wrangle-lint audits an adopter repo's Dependabot configuration for
+// Command wrangle-lint audits an adopter repo's supply-chain configuration for
 // footguns that silently defeat dependency hygiene. It is a config-correctness
 // layer, distinct from the security scanners (osv/zizmor/scorecard check the
 // adopter's code and workflows; this checks whether the surrounding config is
-// wired up). v1 covers .github/dependabot.yml:
+// wired up). It covers .github/dependabot.yml and crates.io publish jobs:
 //
 //	WL001  no effective Dependabot config (file missing, or present with no
 //	       `updates` entries) — dependency and action-pin updates never run.
@@ -17,6 +17,10 @@
 //	       before the community can surface a supply-chain attack.
 //	WL006  workflows pin actions with `uses:` but no github-actions ecosystem
 //	       is configured — those action pins never get update PRs.
+//	WL007  a workflow calls a wrangle Rust build workflow but no cargo
+//	       ecosystem is configured — Cargo.lock never gets update PRs.
+//	WL008  a job that holds a crates.io token also compiles or restores a
+//	       Cargo cache — dependency code runs where the token can be stolen.
 //
 // Findings are suppressible with an inline comment carrying a justification:
 //
@@ -67,6 +71,8 @@ var rules = map[string]ruleMeta{
 	"WL004": {"error", "7.0", "Composite action directory not covered by Dependabot"},
 	"WL005": {"warning", "4.0", "Dependabot cooldown missing or shorter than the adoption delay"},
 	"WL006": {"error", "7.0", "Workflows pin actions but no github-actions Dependabot ecosystem is configured"},
+	"WL007": {"error", "7.0", "Wrangle Rust build workflow used but no cargo Dependabot ecosystem is configured"},
+	"WL008": {"error", "8.0", "Job holding a crates.io token also compiles or restores a Cargo cache"},
 }
 
 type finding struct {
@@ -147,11 +153,22 @@ func compositeDirs(srcDir string) (map[string]bool, error) {
 // `docker://` refs are excluded: Dependabot does not bump them.
 var externalActionRef = regexp.MustCompile(`^[^./][^@]*/[^@]*@`)
 
-// usesExternalAction reports whether any `uses:` in the node tree pins an
-// external action or reusable workflow. It matches a `uses` key at any depth
-// (step-level and reusable-workflow job-level), accepting the rare benign
-// false positive of a `with:` input literally named `uses`.
-func usesExternalAction(n *yaml.Node) bool {
+// isExternalAction matches the refs Dependabot's github-actions ecosystem bumps.
+func isExternalAction(ref string) bool {
+	return !strings.HasPrefix(ref, "docker://") && externalActionRef.MatchString(ref)
+}
+
+var rustWorkflowRef = regexp.MustCompile(`(^|/)build_and_publish_(crate|rustbin)\.yml(@|$)`)
+
+func isRustWorkflow(ref string) bool {
+	return rustWorkflowRef.MatchString(ref)
+}
+
+// anyUses reports whether any `uses:` in the node tree satisfies match. It
+// matches a `uses` key at any depth (step-level and reusable-workflow
+// job-level), accepting the rare benign false positive of a `with:` input
+// literally named `uses`.
+func anyUses(n *yaml.Node, match func(string) bool) bool {
 	n = resolve(n)
 	if n == nil {
 		return false
@@ -159,46 +176,49 @@ func usesExternalAction(n *yaml.Node) bool {
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			v := resolve(n.Content[i+1])
-			if n.Content[i].Value == "uses" && v != nil && v.Kind == yaml.ScalarNode {
-				val := strings.TrimSpace(v.Value)
-				if !strings.HasPrefix(val, "docker://") && externalActionRef.MatchString(val) {
-					return true
-				}
+			if n.Content[i].Value == "uses" && v != nil && v.Kind == yaml.ScalarNode &&
+				match(strings.TrimSpace(v.Value)) {
+				return true
 			}
-			if usesExternalAction(v) {
+			if anyUses(v, match) {
 				return true
 			}
 		}
 		return false
 	}
 	for _, c := range n.Content {
-		if usesExternalAction(c) {
+		if anyUses(c, match) {
 			return true
 		}
 	}
 	return false
 }
 
-// workflowsPinActions reports whether any .github/workflows file pins an
-// external action or reusable workflow — the universal case for needing a
-// github-actions Dependabot ecosystem.
-func workflowsPinActions(srcDir string) (bool, error) {
+type workflowDoc struct {
+	uri, abspath string
+	root         *yaml.Node
+}
+
+// loadWorkflows parses every .github/workflows file.
+func loadWorkflows(srcDir string) ([]workflowDoc, error) {
 	dir := filepath.Join(srcDir, ".github", "workflows")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return false, nil
+			return nil, nil
 		}
-		return false, err
+		return nil, err
 	}
+	var docs []workflowDoc
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || (!strings.HasSuffix(name, ".yml") && !strings.HasSuffix(name, ".yaml")) {
 			continue
 		}
-		content, err := os.ReadFile(filepath.Join(dir, name))
+		abspath := filepath.Join(dir, name)
+		content, err := os.ReadFile(abspath)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		// A malformed workflow is the security scanners' concern, not this
 		// config audit's — skip it rather than failing the whole lint closed.
@@ -206,11 +226,18 @@ func workflowsPinActions(srcDir string) (bool, error) {
 		if err != nil || root == nil {
 			continue
 		}
-		if usesExternalAction(root) {
-			return true, nil
+		docs = append(docs, workflowDoc{".github/workflows/" + name, abspath, root})
+	}
+	return docs, nil
+}
+
+func workflowsUse(workflows []workflowDoc, match func(string) bool) bool {
+	for _, w := range workflows {
+		if anyUses(w.root, match) {
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 type dirRef struct {
@@ -282,7 +309,7 @@ func parseFirstDoc(content []byte, uri string) (*yaml.Node, error) {
 	}
 }
 
-func checkDependabot(ymlPath, uri, srcDir string) ([]finding, error) {
+func checkDependabot(ymlPath, uri, srcDir string, workflows []workflowDoc) ([]finding, error) {
 	content, err := os.ReadFile(ymlPath)
 	if err != nil {
 		return nil, err
@@ -306,7 +333,7 @@ func checkDependabot(ymlPath, uri, srcDir string) ([]finding, error) {
 		return nil, err
 	}
 
-	hasGitHubActions := false
+	hasGitHubActions, hasCargo := false, false
 	for _, entry := range updates.Content {
 		entry = resolve(entry)
 		if entry.Kind != yaml.MappingNode {
@@ -323,6 +350,9 @@ func checkDependabot(ymlPath, uri, srcDir string) ([]finding, error) {
 			findings = append(findings, finding{"WL005", uri, ymlPath, anchorLine, cooldownMessage(eco)})
 		}
 
+		if eco == "cargo" {
+			hasCargo = true
+		}
 		if eco != "github-actions" {
 			continue
 		}
@@ -374,41 +404,52 @@ func checkDependabot(ymlPath, uri, srcDir string) ([]finding, error) {
 		}
 	}
 
-	if !hasGitHubActions {
-		pin, err := workflowsPinActions(srcDir)
-		if err != nil {
-			return nil, err
-		}
-		if pin {
-			// updates.Line is the first entry's line (a sequence node), which is
-			// the anchor a suppression comment must sit directly above.
-			findings = append(findings, finding{"WL006", uri, ymlPath, updates.Line,
-				"Workflows under .github/workflows pin actions with `uses:`, but the Dependabot " +
-					"config has no `github-actions` ecosystem entry, so those action pins never get " +
-					"update PRs. Add an `updates:` entry with `package-ecosystem: \"github-actions\"` " +
-					"(see gh_workflow_examples/dependabot.yml)."})
-		}
+	// updates.Line is the first entry's line (a sequence node), which is the
+	// anchor a suppression comment must sit directly above.
+	if !hasGitHubActions && workflowsUse(workflows, isExternalAction) {
+		findings = append(findings, finding{"WL006", uri, ymlPath, updates.Line,
+			"Workflows under .github/workflows pin actions with `uses:`, but the Dependabot " +
+				"config has no `github-actions` ecosystem entry, so those action pins never get " +
+				"update PRs. Add an `updates:` entry with `package-ecosystem: \"github-actions\"` " +
+				"(see gh_workflow_examples/dependabot.yml)."})
+	}
+	if !hasCargo && workflowsUse(workflows, isRustWorkflow) {
+		findings = append(findings, finding{"WL007", uri, ymlPath, updates.Line,
+			"A workflow calls a wrangle Rust build workflow, but the Dependabot config has no " +
+				"`cargo` ecosystem entry, so Cargo.lock never gets update PRs and known-vulnerable " +
+				"crates stay locked. Add an `updates:` entry with `package-ecosystem: \"cargo\"`."})
 	}
 	return findings, nil
 }
 
 func runChecks(srcDir string) ([]finding, error) {
+	workflows, err := loadWorkflows(srcDir)
+	if err != nil {
+		return nil, err
+	}
+	findings := checkPublishJobs(workflows)
+
 	ymlPath := filepath.Join(srcDir, ".github", "dependabot.yml")
 	yamlPath := filepath.Join(srcDir, ".github", "dependabot.yaml")
 	switch {
 	case fileExists(ymlPath):
-		return checkDependabot(ymlPath, ".github/dependabot.yml", srcDir)
+		dep, err := checkDependabot(ymlPath, ".github/dependabot.yml", srcDir, workflows)
+		if err != nil {
+			return nil, err
+		}
+		findings = append(findings, dep...)
 	case fileExists(yamlPath):
-		return []finding{{"WL002", ".github/dependabot.yaml", yamlPath, 1,
+		findings = append(findings, finding{"WL002", ".github/dependabot.yaml", yamlPath, 1,
 			"Dependabot reads only .github/dependabot.yml; this .yaml file is silently " +
 				"ignored, so no update PRs run. Rename it: `git mv .github/dependabot.yaml " +
-				".github/dependabot.yml`."}}, nil
+				".github/dependabot.yml`."})
 	default:
-		return []finding{{"WL001", ".github/dependabot.yml", "", 1,
+		findings = append(findings, finding{"WL001", ".github/dependabot.yml", "", 1,
 			"No .github/dependabot.yml, so no dependency or action-pin update PRs run. Copy " +
 				"gh_workflow_examples/dependabot.yml to .github/dependabot.yml and enable the " +
-				"ecosystems you use."}}, nil
+				"ecosystems you use."})
 	}
+	return findings, nil
 }
 
 func fileExists(p string) bool {
