@@ -100,13 +100,29 @@ runs:
         "${{ github.action_path }}/../../lib/stop_commands_guard.sh" run \
           "${{ github.action_path }}/publish_crate.sh" precheck
 
+    - name: Check whether crates.io already serves this version
+      id: index
+      if: inputs.dry-run != 'true'
+      shell: bash
+      env:
+        RESOURCE_URI: ${{ inputs.resource-uri }}
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        INPUT_PATH: ${{ inputs.path }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        REF: ${{ inputs.ref }}
+        DIST_DIR: ${{ runner.temp }}/wrangle-crate
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/publish_crate.sh" published
+
     - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       id: auth
-      if: inputs.dry-run != 'true'
+      if: inputs.dry-run != 'true' && steps.index.outputs.already-published != 'true'
 
     - name: Publish to crates.io
       id: publish
-      if: inputs.dry-run != 'true'
+      if: inputs.dry-run != 'true' && steps.index.outputs.already-published != 'true'
       shell: bash
       env:
         RESOURCE_URI: ${{ inputs.resource-uri }}

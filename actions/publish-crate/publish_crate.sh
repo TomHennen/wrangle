@@ -3,7 +3,7 @@
 # .crate, so the crate is repackaged and its digest checked against the
 # VSA-verified one before a token exists and again after the upload.
 #
-# Usage: publish_crate.sh <validate|prepare|precheck|publish|gate>
+# Usage: publish_crate.sh <validate|prepare|precheck|published|publish|gate>
 # Env: RESOURCE_URI (pkg:cargo/<name>@<version>), TOOLCHAIN, INPUT_PATH,
 #      DRY_RUN, REF; DIST_DIR (holds the verified .crate) for all but validate.
 #      The caller selects the toolchain with RUSTUP_TOOLCHAIN.
@@ -66,13 +66,21 @@ index_path() {
     esac
 }
 
-# Prints the cksum the index records for <name> <version>; empty if not listed yet.
+# Prints the cksum the index records for <name> <version>; empty if not
+# listed. Fails when the index cannot be read.
 index_cksum() {
     local name="$1" version="$2"
-    local url
+    local url body status
     url="${WRANGLE_CRATES_INDEX:-https://index.crates.io}/$(index_path "$name")"
-    curl --fail --silent --show-error --location --user-agent wrangle-publish-crate "$url" \
-        | jq -r --arg v "$version" 'select(.vers == $v) | .cksum'
+    body="$(mktemp "${RUNNER_TEMP:-/tmp}/wrangle-crate-index.XXXXXX")"
+    status="$(curl --silent --show-error --location --user-agent wrangle-publish-crate \
+        --output "$body" --write-out '%{http_code}' "$url")" || status="unreadable"
+    case "$status" in
+        # 000: a file:// index.
+        200|000) jq -r --arg v "$version" 'select(.vers == $v) | .cksum' "$body" ;;
+        404) ;;
+        *) return 1 ;;
+    esac
 }
 
 # .crate bytes differ between Cargo versions.
@@ -111,6 +119,26 @@ precheck() {
         die "repackaging did not reproduce the verified .crate (verified sha256:$expected, repackaged sha256:$actual). Nothing was published."
     fi
     printf 'Repackaging reproduced the verified digest sha256:%s\n' "$expected"
+}
+
+# Writes already-published=true|false. A version crates.io already serves is
+# never uploaded again: same digest is success, another digest is an error.
+published() {
+    local name version expected cksum
+    name="$(crate_name)"
+    version="$(crate_version)"
+    expected="$(sha256_of "$(verified_crate)")"
+    cksum="$(index_cksum "$name" "$version")" \
+        || die "cannot read the crates.io index for $name. Nothing was uploaded."
+    if [[ -z "$cksum" ]]; then
+        printf 'already-published=false\n' >> "$GITHUB_OUTPUT"
+        return 0
+    fi
+    [[ "$cksum" == "$expected" ]] \
+        || die "crates.io already serves $name@$version as sha256:$cksum, not the verified sha256:$expected. Nothing was uploaded."
+    printf '%s@%s is already on crates.io with the verified digest sha256:%s. Skipping the token and the upload.\n' \
+        "$name" "$version" "$expected"
+    printf 'already-published=true\n' >> "$GITHUB_OUTPUT"
 }
 
 publish() {
@@ -152,12 +180,12 @@ gate() {
 
 main() {
     case "${1:-}" in
-        validate|prepare|precheck|publish|gate)
+        validate|prepare|precheck|published|publish|gate)
             validate
             [[ "$1" == "validate" ]] || "$1"
             ;;
         *)
-            printf 'Usage: %s <validate|prepare|precheck|publish|gate>\n' "$0" >&2
+            printf 'Usage: %s <validate|prepare|precheck|published|publish|gate>\n' "$0" >&2
             exit 1
             ;;
     esac

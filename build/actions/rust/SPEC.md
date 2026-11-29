@@ -122,7 +122,7 @@ Details that differ from python:
 1. Download the `.crate` to `$RUNNER_TEMP` (never into the checkout, where it would count as an untracked file) and verify it with `actions/verify-vsa`.
 2. Check out the built commit and select the toolchain version the build job recorded. If the repo commits no `Cargo.lock`, extract the one embedded in the verified `.crate`; Cargo then adds the entries of any other workspace members, under the same cooldown.
 3. **Pre-check, before any credential exists:** `cargo package --no-verify --locked` must reproduce the verified digest.
-4. `rust-lang/crates-io-auth-action` exchanges the OIDC token for a 30-minute crates.io token, revoked in its post step.
+4. Look the version up in the sparse index. Already there with the verified digest: stop here, successfully, with no token and no upload, so a re-run is safe. Already there with another digest: fail. Otherwise `rust-lang/crates-io-auth-action` exchanges the OIDC token for a 30-minute crates.io token, revoked in its post step.
 5. `cargo publish --no-verify --locked`.
 6. **Gate:** the `.crate` that `cargo publish` wrote to `target/package/` and the version's `cksum` in the sparse index must both equal the verified digest.
 

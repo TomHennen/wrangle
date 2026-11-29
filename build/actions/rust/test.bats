@@ -169,8 +169,8 @@ commit_lockfile() {
         [[ "$output" == *'lib/stop_commands_guard.sh" run'* ]]
     done
     publish="$REPO_ROOT/actions/publish-crate/action.yml"
-    [ "$(grep -c -F '/publish_crate.sh" ' "$publish")" -eq 4 ]
-    [ "$(grep -B1 -F '/publish_crate.sh" ' "$publish" | grep -c -F 'lib/stop_commands_guard.sh" run')" -eq 4 ]
+    [ "$(grep -c -F '/publish_crate.sh" ' "$publish")" -eq 5 ]
+    [ "$(grep -B1 -F '/publish_crate.sh" ' "$publish" | grep -c -F 'lib/stop_commands_guard.sh" run')" -eq 5 ]
 }
 
 @test "rust.crate: the .crate is uploaded before the verifying build runs dependency code" {
