@@ -30,7 +30,7 @@
 # Inputs arrive as env vars: SUBJECTS (newline-separated), POLICY, COLLECTOR,
 # FAIL, CONTEXT, BUNDLE_IN (the attest-assembled bundle directory), BUNDLE_OUT,
 # GITHUB_REPOSITORY (store push target), GITHUB_TOKEN (bnd reads it to auth the
-# store push), and optional ATTESTATION and OCI_TARGET.
+# store push), and optional ATTESTATION, OCI_TARGET, and RESOURCE_URI_TEMPLATE.
 
 set -euo pipefail
 set -f  # disable globbing — processes external input
@@ -86,6 +86,32 @@ wrangle_subject_arg() {
     printf -- '--subject-hash=sha256:%s\n' "${digest%% *}"
 }
 
+# Print the ampel context for one subject: CONTEXT as given, or — when
+# RESOURCE_URI_TEMPLATE is set — CONTEXT plus a vsa.resourceUri made by filling
+# the template's {asset} with the subject file's basename.
+wrangle_subject_context() {
+    local subject="$1" template="${RESOURCE_URI_TEMPLATE:-}" asset
+    if [[ -z "$template" ]]; then
+        printf '%s\n' "${CONTEXT:-}"
+        return 0
+    fi
+    # No comma or '=': the URI lands inside ampel's comma-split context list.
+    if [[ ! "$template" =~ ^[A-Za-z0-9._:/@+-]*\{asset\}[A-Za-z0-9._:/@+-]*$ ]]; then
+        printf 'wrangle: invalid resource-uri-template "%s" — one {asset} token among [A-Za-z0-9._:/@+-]\n' "$template" >&2
+        return 1
+    fi
+    if [[ ",${CONTEXT:-}" == *,vsa.resourceUri:* ]]; then
+        printf 'wrangle: pass vsa.resourceUri in context or resource-uri-template, not both\n' >&2
+        return 1
+    fi
+    asset="${subject##*/}"
+    if [[ "$subject" =~ ^[a-z0-9]+:[a-f0-9]+$ || ! "$asset" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        printf 'wrangle: resource-uri-template needs a plainly named file subject, got: %s\n' "$subject" >&2
+        return 1
+    fi
+    printf '%s%svsa.resourceUri:%s\n' "${CONTEXT:-}" "${CONTEXT:+,}" "${template/\{asset\}/$asset}"
+}
+
 # Build the ampel verify arg vector (one arg per line for mapfile). $1 = subject;
 # $2 = unsigned-VSA output; $3 = the attest-assembled per-artifact bundle
 # (provenance + that subject's SBOM/scan), fed as a jsonl: collector so the
@@ -95,8 +121,9 @@ wrangle_subject_arg() {
 wrangle_ampel_verify_args() {
     local subject="$1" results_path="$2" bundle="$3"
     # Capture (not process-substitute) so a subject-hashing failure aborts.
-    local subject_arg
+    local subject_arg context
     subject_arg="$(wrangle_subject_arg "$subject")"
+    context="$(wrangle_subject_context "$subject")" || return 1
     local args=(verify "$subject_arg"
         --collector="jsonl:$bundle")
     [[ -n "${COLLECTOR:-}" ]] && args+=(--collector="$COLLECTOR")
@@ -106,7 +133,7 @@ wrangle_ampel_verify_args() {
         --attest-results
         --attest-format=vsa
         --results-path="$results_path")
-    [[ -n "${CONTEXT:-}" ]] && args+=(--context "$CONTEXT")
+    [[ -n "$context" ]] && args+=(--context "$context")
     [[ -n "${ATTESTATION:-}" ]] && args+=(--attestation "$ATTESTATION")
     args+=(--format=html)
     printf '%s\n' "${args[@]}"
@@ -214,6 +241,7 @@ wrangle_run() {
     for subject in "${WRANGLE_SUBJECTS[@]}"; do
         wrangle_validate_verify_inputs "vsa.intoto.jsonl" "$subject" "$POLICY" \
             "$COLLECTOR" "$FAIL" "${CONTEXT:-}" "${ATTESTATION:-}" "${OCI_TARGET:-}"
+        wrangle_subject_context "$subject" >/dev/null
     done
 
     mkdir -p "$BUNDLE_OUT"
@@ -323,16 +351,16 @@ wrangle_attach_release() {
     done < "$listing"
     rm -f "$listing"
     [[ "$rc" -ne 0 ]] && return "$rc"
-    # go: the attested-artifact set includes checksums.txt — it's not a VSA
-    # subject (it's the manifest the subjects derive from), so it has no bundle
-    # of its own. goreleaser built it but published nothing; wrangle owns the
-    # publish, so attach it too. Fail closed if it's missing.
-    if [[ "${BUILD_TYPE:-}" == "go" ]]; then
+    # go, rustbin: the attested-artifact set includes checksums.txt — it's not a
+    # VSA subject (it's the manifest the subjects derive from), so it has no
+    # bundle of its own. wrangle owns the publish, so attach it too. Fail closed
+    # if it's missing.
+    if [[ "${BUILD_TYPE:-}" == "go" || "${BUILD_TYPE:-}" == "rustbin" ]]; then
         local checksums="${DIST_DIR:-dist}/checksums.txt"
         if [[ -f "$checksums" ]]; then
             gh release upload "$ref" "$checksums" --clobber
         else
-            printf 'wrangle: go checksums.txt (%s) not found\n' "$checksums" >&2
+            printf 'wrangle: %s checksums.txt (%s) not found\n' "$BUILD_TYPE" "$checksums" >&2
             return 1
         fi
     fi

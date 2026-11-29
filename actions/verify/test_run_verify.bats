@@ -179,6 +179,81 @@ teardown() {
     printf '%s\n' "${args[@]}" | grep -qx -- "--collector=jsonl:$bundle"
 }
 
+# --- per-subject resourceUri (RESOURCE_URI_TEMPLATE) ---
+
+# Prints the --context value ampel would get for subject $1.
+_context_for() {
+    local i
+    mapfile -t args < <(wrangle_ampel_verify_args "$1" "$VSA" "$TEST_DIR/b.jsonl")
+    for i in "${!args[@]}"; do
+        if [[ "${args[$i]}" == "--context" ]]; then
+            printf '%s\n' "${args[$((i+1))]}"
+        fi
+    done
+}
+
+@test "run_verify: a resourceUri template gives each subject its own URI" {
+    mkdir -p "$TEST_DIR/dist"
+    printf 'A\n' > "$TEST_DIR/dist/rg-1.0.0-x86_64-unknown-linux-gnu.tar.gz"
+    printf 'B\n' > "$TEST_DIR/dist/rg-1.0.0-aarch64-apple-darwin.tar.gz"
+    export CONTEXT="buildPoint:git+https://github.com/o/r"
+    export RESOURCE_URI_TEMPLATE="https://github.com/o/r/releases/download/v1.0.0/{asset}"
+    [[ "$(_context_for "$TEST_DIR/dist/rg-1.0.0-x86_64-unknown-linux-gnu.tar.gz")" \
+        == "buildPoint:git+https://github.com/o/r,vsa.resourceUri:https://github.com/o/r/releases/download/v1.0.0/rg-1.0.0-x86_64-unknown-linux-gnu.tar.gz" ]]
+    [[ "$(_context_for "$TEST_DIR/dist/rg-1.0.0-aarch64-apple-darwin.tar.gz")" \
+        == "buildPoint:git+https://github.com/o/r,vsa.resourceUri:https://github.com/o/r/releases/download/v1.0.0/rg-1.0.0-aarch64-apple-darwin.tar.gz" ]]
+}
+
+@test "run_verify: without a template the context reaches ampel unchanged" {
+    printf 'A\n' > "$TEST_DIR/a.tgz"
+    export CONTEXT="buildPoint:git+https://github.com/o/r,vsa.resourceUri:pkg:npm/a@1"
+    [[ "$(_context_for "$TEST_DIR/a.tgz")" == "$CONTEXT" ]]
+}
+
+@test "run_verify: a template that cannot yield exactly one clean URI builds no ampel args (fail-closed)" {
+    printf 'A\n' > "$TEST_DIR/a.tgz"
+    export CONTEXT="buildPoint:git+https://github.com/o/r"
+    local template
+    for template in \
+        "https://github.com/o/r/releases/download/v1/a.tgz" \
+        "https://github.com/o/r/releases/download/v1,buildPoint:git+https://github.com/evil/x/{asset}" \
+        "https://github.com/o/r/releases/download/{asset}/{asset}"; do
+        export RESOURCE_URI_TEMPLATE="$template"
+        run wrangle_ampel_verify_args "$TEST_DIR/a.tgz" "$VSA" "$TEST_DIR/b.jsonl"
+        [[ "$status" -ne 0 ]]
+        [[ "$output" == *"invalid resource-uri-template"* ]]
+        [[ "$output" != *"--subject"* ]]
+    done
+}
+
+@test "run_verify: a template alongside a vsa.resourceUri context, or a digest subject, is rejected" {
+    printf 'A\n' > "$TEST_DIR/a.tgz"
+    export RESOURCE_URI_TEMPLATE="https://github.com/o/r/releases/download/v1/{asset}"
+    export CONTEXT="buildPoint:git+https://github.com/o/r,vsa.resourceUri:pkg:npm/a@1"
+    run wrangle_subject_context "$TEST_DIR/a.tgz"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"not both"* ]]
+    export CONTEXT=""
+    run wrangle_subject_context "sha256:abc"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"plainly named file subject"* ]]
+}
+
+@test "run_verify: run rejects a bad template before any subject is verified or signed" {
+    mkdir -p "$TEST_DIR/dist"
+    printf 'A\n' > "$TEST_DIR/dist/a.tgz"
+    export SUBJECTS="$TEST_DIR/dist/a.tgz"
+    export RESOURCE_URI_TEMPLATE="https://github.com/o/r/releases/download/v1"
+    export GITHUB_STEP_SUMMARY="$TEST_DIR/summary.md"
+    : > "$GITHUB_STEP_SUMMARY"
+    printf '#!/bin/bash\nprintf called >> "%s"\n' "$TEST_DIR/ampel.called" > "$TEST_DIR/ampel"
+    chmod +x "$TEST_DIR/ampel"
+    PATH="$TEST_DIR:$PATH" run "$SCRIPT" run
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"invalid resource-uri-template"* ]]
+    [[ ! -e "$TEST_DIR/ampel.called" ]]
+}
+
 @test "run_verify: ampel arg vector is accepted by the real ampel parser" {
     # The real ampel rejects an unknown flag with a non-"subject" error; a bad
     # subject means every flag in our vector parsed. Confirms the flag names
@@ -771,6 +846,21 @@ _require_zip() {
     run "$SCRIPT" attach
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"checksums.txt"* ]]
+}
+
+@test "run_verify attach: rustbin uploads checksums.txt with the archives, and fails closed without it" {
+    _require_zip
+    _install_gh_shim
+    _stage_release_assets
+    export BUILD_TYPE="rustbin"
+    export GH_VIEW_SEQ="0"
+    run "$SCRIPT" attach
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"rustbin checksums.txt"* ]]
+    : > "$DIST_DIR/checksums.txt"
+    run "$SCRIPT" attach
+    [[ "$status" -eq 0 ]]
+    grep -qx "release upload v1.2.3 $DIST_DIR/checksums.txt --clobber" "$GH_LOG"
 }
 
 @test "run_verify attach: a bundle whose dist is missing fails closed (no orphan bundle)" {

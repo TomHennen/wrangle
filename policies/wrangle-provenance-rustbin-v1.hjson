@@ -1,0 +1,151 @@
+{
+    // ====================================================================
+    // wrangle-provenance-rustbin-v1 — provenance-only PolicySet for the rustbin
+    // build type
+    // ====================================================================
+    //
+    // The rustbin sibling of the per-ecosystem wrangle-provenance-*-v1 family.
+    // wrangle's provenance is GitHub-issued (actions/attest-build-provenance),
+    // so builder.id is THIS reusable workflow's path — different per build type
+    // (build_and_publish_rustbin.yml here). The builder-id tenet bakes one exact
+    // value, so each build type needs its own PolicySet. buildType and the
+    // signer issuer are now shared across build types; only builder.id and the
+    // signer SAN are per-type, which is what forces the split. (The buildType is
+    // no longer ecosystem-specific — it is the generic GitHub Actions workflow
+    // build type — but a single PolicySet still cannot bake two builder.ids.)
+    //
+    // -- Upstream references are SHA-PINNED (Decision 2) ----------------------
+    // Every tenet is an upstream carabiner-dev/policies file referenced by a
+    // `git+https://...@<sha>#<path>` VCS locator. The single SHA must be
+    // identical across every locator in every policies/*.hjson (policies/test.bats
+    // asserts this); bump together.
+    //
+    // -- Context model --------------------------------------------------------
+    // common.context bakes wrangle's build-system identity (builderId, buildType)
+    // so a baked value wins over --context (an adopter cannot weaken it). The
+    // per-release buildPoint (source repo) and vsa.resourceUri (artifact purl)
+    // are supplied at verify time via actions/verify's `context` input.
+    // --------------------------------------------------------------------
+
+    id: "wrangle-provenance-rustbin-v1"
+    meta: {
+        description: "wrangle provenance-only release policy for rustbin: SLSA Build L3 provenance (builder/type/point). Emits a SLSA VSA."
+        frameworks: [
+            {
+                id: "SLSA"
+                name: "Supply-Chain Levels for Software Artifacts"
+            }
+        ]
+    }
+
+    common: {
+        context: {
+            // Baked: wrangle's reusable rustbin build workflow is the builder.
+            // builder.id == the workflow's job_workflow_ref (attest-build-
+            // provenance run inside the reusable workflow), closing the build-
+            // confusion gap where the generic generator named the generator
+            // rather than the workflow that ran the build. The builder-id tenet
+            // matches on `==` or `startsWith(value + '@')`, so binding the path
+            // WITHOUT a @ref keeps the policy valid across the ref an adopter
+            // pinned wrangle at.
+            builderId: {
+                value: "https://github.com/TomHennen/wrangle/.github/workflows/build_and_publish_rustbin.yml"
+            }
+            // Baked: the generic GitHub Actions workflow buildType that
+            // attest-build-provenance emits (not an ecosystem-specific type).
+            buildType: {
+                value: "https://actions.github.io/buildtypes/workflow/v1"
+            }
+            // Supplied at verify time: the source repository VCS locator, e.g.
+            // "git+https://github.com/<owner>/<repo>"; actions/verify passes it
+            // from github.repository. Declared here (type only) to document it.
+            buildPoint: {
+                type: "string"
+            }
+            // Supplied at verify time: captured into the VSA `resourceUri`
+            // (e.g. the artifact purl). Optional.
+            "vsa.resourceUri": {
+                type: "string"
+            }
+        }
+        // === AMPEL-IDENTITY-BINDING:START =================================
+        // policies/test.bats derives a logic-only variant of this PolicySet by
+        // deleting everything between the START/END markers (and the per-policy
+        // `identities` refs below) so the unsigned testdata fixtures can
+        // exercise tenet CEL. Identity ENFORCEMENT is covered separately by the
+        // harness's fail-closed test. Preserve the markers if you edit this.
+        //
+        // The SLSA provenance MUST be signed by wrangle's reusable rustbin build
+        // workflow's keyless identity (fail-closed). attest-build-provenance run
+        // inside the reusable workflow makes the cert SAN that workflow's
+        // job_workflow_ref; the ref varies (a tag or SHA the adopter pinned), so
+        // the regexp binds the workflow PATH and accepts any ref. The release-tag
+        // identity is advisory-only input to the wrangle-release-pinned tenet,
+        // never an admission gate.
+        identities: [
+            {
+                id: "wrangle-builder"
+                sigstore: {
+                    mode: "regexp"
+                    issuer: "^https://token\\.actions\\.githubusercontent\\.com$"
+                    identity: "^https://github\\.com/TomHennen/wrangle/\\.github/workflows/build_and_publish_rustbin\\.yml@.+$"
+                }
+            }
+            {
+                id: "wrangle-builder-release-tag"
+                sigstore: {
+                    mode: "regexp"
+                    issuer: "^https://token\\.actions\\.githubusercontent\\.com$"
+                    identity: "^https://github\\.com/TomHennen/wrangle/\\.github/workflows/build_and_publish_rustbin\\.yml@refs/tags/v[0-9]+\\.[0-9]+\\.[0-9]+$"
+                }
+            }
+        ]
+        // === AMPEL-IDENTITY-BINDING:END ===================================
+    }
+
+    policies: [
+        {
+            // 1. Built by the expected (wrangle) builder identity.
+            id: "slsa-builder-id"
+            source: { location: { uri: "git+https://github.com/carabiner-dev/policies@85078db9e808479feb0d1aec08299b8a93c85f11#slsa/slsa-builder-id.json" } }
+            identities: [ { ref: { id: "wrangle-builder" } } ]
+            meta: { controls: [ { framework: "SLSA", class: "BUILD", id: "LEVEL_3" } ] }
+        }
+        {
+            // 2. Built by the expected build type (GitHub Actions workflow).
+            id: "slsa-build-type"
+            source: { location: { uri: "git+https://github.com/carabiner-dev/policies@85078db9e808479feb0d1aec08299b8a93c85f11#slsa/slsa-build-type.json" } }
+            identities: [ { ref: { id: "wrangle-builder" } } ]
+            meta: { controls: [ { framework: "SLSA", class: "BUILD", id: "LEVEL_3" } ] }
+        }
+        {
+            // 3. Built from the expected source repository (build point).
+            id: "slsa-build-point"
+            source: { location: { uri: "git+https://github.com/carabiner-dev/policies@85078db9e808479feb0d1aec08299b8a93c85f11#slsa/slsa-build-point.json" } }
+            identities: [ { ref: { id: "wrangle-builder" } } ]
+            meta: { controls: [ { framework: "SLSA", class: "BUILD", id: "LEVEL_3" } ] }
+        }
+        {
+            // Advisory: a branch/SHA build SOFTFAILs here and still emits a
+            // PASSED VSA, just without the marker.
+            id: "wrangle-release-pinned"
+            meta: {
+                description: "Provenance was signed by a wrangle build workflow pinned at a release tag"
+                enforce: "OFF"
+                controls: [ { framework: "WRANGLE", id: "RELEASE_PINNED" } ]
+            }
+            identities: [ { ref: { id: "wrangle-builder" } }, { ref: { id: "wrangle-builder-release-tag" } } ]
+            tenets: [
+                {
+                    predicates: { types: ["https://slsa.dev/provenance/v1"] }
+                    code: "predicates[0].verification.identities.exists(i, i.id == 'wrangle-builder-release-tag')"
+                    assessment: { message: "Provenance signed by a release-tag-pinned wrangle workflow" }
+                    error: {
+                        message: "Provenance not signed by a release-tag-pinned wrangle workflow"
+                        guidance: "Pin the wrangle reusable workflow at a release tag (vX.Y.Z) to earn WRANGLE_RELEASE_PINNED"
+                    }
+                }
+            ]
+        }
+    ]
+}

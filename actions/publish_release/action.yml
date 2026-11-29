@@ -9,7 +9,7 @@ description: >
 
 inputs:
   build-type:
-    description: "Build type (go, python, npm, crate) — namespaces the computed artifact names."
+    description: "Build type (go, python, npm, crate, rustbin) — namespaces the computed artifact names."
     required: true
   shortname:
     description: "The build composite's path-derived shortname (empty at the repo root)."

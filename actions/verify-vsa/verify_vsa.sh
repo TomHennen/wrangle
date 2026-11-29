@@ -11,7 +11,8 @@
 #
 # Env: ARTIFACT_PATH (file, or directory verified recursively), RESOURCE_URI
 # (the purl/OCI ref the VSA's resourceUri must equal — pipe the build
-# workflow's resource-uri output), REPO (<owner>/<repo> the VSA's signing
+# workflow's resource-uri output) or RELEASE_URL_PREFIX (each file's VSA must
+# name <prefix>/<file basename>), REPO (<owner>/<repo> the VSA's signing
 # cert must name as origin), VSA_DIR (directory holding the downloaded
 # per-artifact <artifact>.intoto.jsonl bundles — one per released artifact).
 set -euo pipefail
@@ -47,14 +48,20 @@ die_verify() {
 # multi-statement file); ampel self-selects the VSA matching $file and fails the
 # policy when none matches — so the missing-VSA case is fail-closed.
 verify_one() {
-    local file="$1" bundle="$2"
+    local file="$1" bundle="$2" resource_uri="${RESOURCE_URI:-}"
+    if [[ -n "${RELEASE_URL_PREFIX:-}" ]]; then
+        local base="${file##*/}"
+        [[ "$base" =~ ^[A-Za-z0-9._-]+$ ]] \
+            || die_input "file name cannot complete a release URL: $base"
+        resource_uri="$RELEASE_URL_PREFIX/$base"
+    fi
     # The policy ships outside the workspace/temp mounts, so bind its directory.
     wrangle_toolbox_exec --mount "$(dirname "$POLICY")" -- \
         ampel verify --subject "$file" \
         --policy "$POLICY" \
         --collector "jsonl:$bundle" \
         --context "sourceRepo:https://github.com/${REPO}" \
-        --context "expectedResourceUri:${RESOURCE_URI}" \
+        --context "expectedResourceUri:${resource_uri}" \
         || die_verify "ampel rejected $file against $bundle"
 }
 

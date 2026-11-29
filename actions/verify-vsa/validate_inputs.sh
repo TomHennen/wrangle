@@ -4,7 +4,7 @@
 # artifact download. verify_vsa.sh sources this and re-runs the same checks
 # as its own boundary guard, so the rules live in one place.
 #
-# Env: ARTIFACT_PATH, RESOURCE_URI, REPO (see verify_vsa.sh).
+# Env: ARTIFACT_PATH, RESOURCE_URI or RELEASE_URL_PREFIX, REPO (see verify_vsa.sh).
 set -euo pipefail
 set -f
 
@@ -21,9 +21,15 @@ validate_inputs() {
     # a comma in either could smuggle a second context pair and override the
     # sourceRepo binding. Mirrors actions/verify's single-value locator
     # allowlist.
-    [[ -n "${RESOURCE_URI:-}" ]] || die_input "RESOURCE_URI is required"
-    [[ "$RESOURCE_URI" =~ ^[A-Za-z0-9._:/@+-]+$ ]] \
-        || die_input "RESOURCE_URI has disallowed characters: $RESOURCE_URI"
+    if [[ -n "${RELEASE_URL_PREFIX:-}" ]]; then
+        [[ -z "${RESOURCE_URI:-}" ]] || die_input "pass RESOURCE_URI or RELEASE_URL_PREFIX, not both"
+        [[ "$RELEASE_URL_PREFIX" =~ ^https://[A-Za-z0-9._:/@+-]*[A-Za-z0-9._:@+-]$ ]] \
+            || die_input "RELEASE_URL_PREFIX must be an https URL with no trailing slash: $RELEASE_URL_PREFIX"
+    else
+        [[ -n "${RESOURCE_URI:-}" ]] || die_input "RESOURCE_URI is required (or RELEASE_URL_PREFIX)"
+        [[ "$RESOURCE_URI" =~ ^[A-Za-z0-9._:/@+-]+$ ]] \
+            || die_input "RESOURCE_URI has disallowed characters: $RESOURCE_URI"
+    fi
     [[ "${REPO:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
         || die_input "REPO must be <owner>/<repo>, got: ${REPO:-<empty>}"
 }

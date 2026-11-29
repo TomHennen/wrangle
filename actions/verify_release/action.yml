@@ -15,7 +15,7 @@ description: >
 
 inputs:
   build-type:
-    description: "Build type (go, python, npm, crate, container) — namespaces the computed names and metadata dir."
+    description: "Build type (go, python, npm, crate, rustbin, container) — namespaces the computed names and metadata dir."
     required: true
   shortname:
     description: "The build composite's path-derived shortname (empty at the repo root)."
@@ -30,6 +30,10 @@ inputs:
     default: ""
   context:
     description: "Per-verify context for the policy's CEL (ampel KEY:VALUE, comma-separated)."
+    required: false
+    default: ""
+  resource-uri-template:
+    description: "Per-subject VSA resourceUri: a URI with one {asset} token, filled with each dist file's basename (rustbin). Empty for the types that name one resource via vsa.resourceUri in context."
     required: false
     default: ""
   dist-files:
@@ -90,5 +94,6 @@ runs:
         bundle-out: ${{ steps.names.outputs.metadata-dir }}
         artifact-name: ${{ steps.names.outputs.metadata }}
         context: ${{ inputs.context }}
+        resource-uri-template: ${{ inputs.resource-uri-template }}
         oci-target: ${{ inputs.oci-target }}
         fail: "true"

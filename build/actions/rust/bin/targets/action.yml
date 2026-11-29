@@ -1,0 +1,30 @@
+name: Wrangle Rust Binary Targets
+description: |
+  Validate the requested target triples and emit the build matrix: one
+  `{target, runner}` cell per target, each on the GitHub-hosted runner that
+  builds it natively. Reads its input only; needs no checkout or permission.
+
+inputs:
+  targets:
+    description: "Space-separated target triples (see ../targets.sh for the supported set)."
+    required: true
+
+outputs:
+  matrix:
+    description: "JSON build matrix: {\"include\": [{\"target\": ..., \"runner\": ...}]}"
+    value: ${{ steps.matrix.outputs.matrix }}
+  targets:
+    description: "The validated targets, space-separated"
+    value: ${{ steps.matrix.outputs.targets }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: matrix
+      shell: bash
+      env:
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../../../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/../targets.sh" matrix "$TARGETS"

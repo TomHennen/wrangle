@@ -71,6 +71,56 @@ make_bundle() {
     [[ "$output" == *"RESOURCE_URI is required"* ]]
 }
 
+# --- release-url-prefix: one resourceUri per file ---
+
+@test "behavior: a release URL prefix is completed with each file's own name" {
+    mkdir "$TMP/dist"
+    touch "$TMP/dist/rg-1.0.0-x86_64-unknown-linux-gnu.tar.gz" "$TMP/dist/rg-1.0.0-aarch64-apple-darwin.tar.gz"
+    make_bundle
+    ARTIFACT_PATH="$TMP/dist" REPO="owner/repo" VSA_DIR="$VSAS" \
+        RELEASE_URL_PREFIX="https://github.com/owner/repo/releases/download/v1.0.0" run "$SCRIPT"
+    [[ "$status" -eq 0 ]]
+    [[ "$(wc -l < "$AMPEL_LOG")" -eq 2 ]]
+    grep -- "--subject $TMP/dist/rg-1.0.0-x86_64-unknown-linux-gnu.tar.gz " "$AMPEL_LOG" \
+        | grep -q -- "--context expectedResourceUri:https://github.com/owner/repo/releases/download/v1.0.0/rg-1.0.0-x86_64-unknown-linux-gnu.tar.gz$"
+    grep -- "--subject $TMP/dist/rg-1.0.0-aarch64-apple-darwin.tar.gz " "$AMPEL_LOG" \
+        | grep -q -- "--context expectedResourceUri:https://github.com/owner/repo/releases/download/v1.0.0/rg-1.0.0-aarch64-apple-darwin.tar.gz$"
+}
+
+@test "behavior: a release URL prefix and a resource URI together are rejected" {
+    touch "$TMP/a.tgz"
+    make_bundle
+    ARTIFACT_PATH="$TMP/a.tgz" REPO="owner/repo" VSA_DIR="$VSAS" RESOURCE_URI="pkg:npm/a@1" \
+        RELEASE_URL_PREFIX="https://github.com/owner/repo/releases/download/v1" run "$SCRIPT"
+    [[ "$status" -eq 2 ]]
+    [[ "$output" == *"not both"* ]]
+    [[ ! -f "$AMPEL_LOG" ]]
+}
+
+@test "behavior: a release URL prefix that could smuggle a context pair or a second path is rejected" {
+    touch "$TMP/a.tgz"
+    make_bundle
+    for prefix in \
+        "https://github.com/o/r/releases/download/v1,sourceRepo:https://github.com/attacker/evil" \
+        "https://github.com/o/r/releases/download/v1/" \
+        "http://github.com/o/r/releases/download/v1"; do
+        ARTIFACT_PATH="$TMP/a.tgz" REPO="owner/repo" VSA_DIR="$VSAS" RELEASE_URL_PREFIX="$prefix" run "$SCRIPT"
+        [[ "$status" -eq 2 ]]
+        [[ "$output" == *"RELEASE_URL_PREFIX must be"* ]]
+    done
+    [[ ! -f "$AMPEL_LOG" ]]
+}
+
+@test "behavior: a file whose name cannot end a release URL is rejected, not percent-guessed" {
+    touch "$TMP/b file.tar.gz"
+    make_bundle
+    ARTIFACT_PATH="$TMP/b file.tar.gz" REPO="owner/repo" VSA_DIR="$VSAS" \
+        RELEASE_URL_PREFIX="https://github.com/owner/repo/releases/download/v1" run "$SCRIPT"
+    [[ "$status" -eq 2 ]]
+    [[ "$output" == *"cannot complete a release URL"* ]]
+    [[ ! -f "$AMPEL_LOG" ]]
+}
+
 @test "behavior: rejects malformed REPO" {
     touch "$TMP/a.tgz"
     ARTIFACT_PATH="$TMP/a.tgz" RESOURCE_URI="pkg:npm/a@1" REPO="not-a-repo" VSA_DIR="$VSAS" run "$SCRIPT"
@@ -225,7 +275,7 @@ EOF
     RELEASE="$ACTION_DIR/../verify_release/action.yml"
     grep -q 'artifact-name: ${{ steps.names.outputs.metadata }}' "$RELEASE"
     WF_DIR="$ACTION_DIR/../../.github/workflows"
-    for type in npm python go crate container; do
+    for type in npm python go crate rustbin container; do
         grep -q '[$]/actions/verify_release' "$WF_DIR/build_and_publish_$type.yml"
     done
 }
@@ -247,6 +297,12 @@ EOF
         grep -q 'value: ${{ jobs.build.outputs.resource-uri }}' "$WF_DIR/build_and_publish_$type.yml"
         grep -q 'vsa.resourceUri:${{ needs.build.outputs.resource-uri }}' "$WF_DIR/build_and_publish_$type.yml"
     done
+    #   - rustbin (file delivery, one URI per archive): export the release URL
+    #     prefix this action completes per file; verify_release fills the same
+    #     prefix per archive.
+    grep -q 'value: ${{ jobs.prep.outputs.release-url-prefix }}' "$WF_DIR/build_and_publish_rustbin.yml"
+    grep -q 'resource-uri-template: ${{ needs.prep.outputs.release-url-prefix }}/{asset}' "$WF_DIR/build_and_publish_rustbin.yml"
+    grep -q 'RELEASE_URL_PREFIX: ${{ inputs.release-url-prefix }}' "$ACTION"
     grep -q 'vsa.resourceUri:pkg:golang/' "$WF_DIR/build_and_publish_go.yml"
     grep -q 'vsa.resourceUri:${{ needs.build.outputs.imagename }}@${{ needs.build.outputs.digest }}' "$WF_DIR/build_and_publish_container.yml"
 }
