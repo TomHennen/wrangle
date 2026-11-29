@@ -42,60 +42,121 @@ func seq(n *yaml.Node) []*yaml.Node {
 	return n.Content
 }
 
-// mintsCratesToken reports whether a job obtains a crates.io publish token.
-func mintsCratesToken(workflowEnv, job *yaml.Node) bool {
-	if mapGet(workflowEnv, cratesTokenEnv) != nil || mapGet(mapGet(job, "env"), cratesTokenEnv) != nil ||
-		anyScalarContains(job, cratesTokenSecret) {
-		return true
+var (
+	cratesTokenEnvRe = regexp.MustCompile(`^CARGO_REGISTRY_TOKEN$|^CARGO_REGISTRIES_[A-Z0-9_]+_TOKEN$`)
+	shellSeparators  = regexp.MustCompile("&&|\\|\\||[;|&\n(`]")
+	shellComment     = regexp.MustCompile(`(^|\s)#.*`)
+	envAssignment    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	commandPrefix    = map[string]bool{
+		"sudo": true, "exec": true, "time": true, "env": true, "command": true, "nohup": true,
+		"if": true, "then": true, "else": true, "elif": true, "while": true, "until": true,
+		"do": true, "!": true, "{": true,
 	}
-	for _, step := range seq(mapGet(job, "steps")) {
-		if usesAction(step, "rust-lang/crates-io-auth-action") ||
-			mapGet(mapGet(step, "env"), cratesTokenEnv) != nil {
+	// Subcommands that never build or run dependency code.
+	quietCargo = map[string]bool{
+		"login": true, "logout": true, "owner": true, "yank": true, "fmt": true, "metadata": true,
+		"tree": true, "fetch": true, "generate-lockfile": true, "locate-project": true,
+		"pkgid": true, "help": true, "version": true,
+	}
+)
+
+func hasTokenEnv(env *yaml.Node) bool {
+	env = resolve(env)
+	if env == nil || env.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(env.Content); i += 2 {
+		if cratesTokenEnvRe.MatchString(env.Content[i].Value) {
 			return true
 		}
 	}
 	return false
 }
 
-var (
-	shellSeparators = regexp.MustCompile(`&&|\|\||[;|\n]`)
-	shellComment    = regexp.MustCompile(`(^|\s)#.*`)
-	envAssignment   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
-	commandPrefix   = map[string]bool{"sudo": true, "exec": true, "time": true, "env": true}
-	compilingCargo  = map[string]bool{
-		"build": true, "b": true, "test": true, "t": true, "check": true, "c": true, "clippy": true,
-	}
-)
-
-// cargoCompiles returns the first cargo command in a script that compiles the
-// dependency graph, or "".
-func cargoCompiles(script string) string {
+// cargoCommands returns the arguments of every cargo invocation in a script.
+func cargoCommands(script string) [][]string {
 	script = strings.ReplaceAll(script, "\\\n", " ")
-	var commands []string
+	var out [][]string
 	for _, line := range strings.Split(script, "\n") {
-		commands = append(commands, shellSeparators.Split(shellComment.ReplaceAllString(line, ""), -1)...)
-	}
-	for _, command := range commands {
-		words := strings.Fields(command)
-		for len(words) > 0 && (commandPrefix[words[0]] || envAssignment.MatchString(words[0])) {
-			words = words[1:]
-		}
-		if len(words) == 0 || (words[0] != "cargo" && !strings.HasSuffix(words[0], "/cargo")) {
-			continue
-		}
-		var sub string
-		for _, arg := range words[1:] {
-			if strings.HasPrefix(arg, "+") || strings.HasPrefix(arg, "-") || arg == "auditable" {
+		for _, command := range shellSeparators.Split(shellComment.ReplaceAllString(line, ""), -1) {
+			words := strings.Fields(command)
+			for len(words) > 0 && (commandPrefix[words[0]] || envAssignment.MatchString(words[0])) {
+				words = words[1:]
+			}
+			if len(words) == 0 || (words[0] != "cargo" && !strings.HasSuffix(words[0], "/cargo")) {
 				continue
 			}
-			sub = arg
-			break
+			args := []string{}
+			for _, w := range words[1:] {
+				if w = strings.TrimRight(w, ")`"); w != "" {
+					args = append(args, w)
+				}
+			}
+			out = append(out, args)
 		}
-		if compilingCargo[sub] {
+	}
+	return out
+}
+
+func cargoSubcommand(args []string) string {
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "+") && !strings.HasPrefix(arg, "-") {
+			return arg
+		}
+	}
+	return ""
+}
+
+func hasFlag(args []string, flag string) bool {
+	for _, arg := range args {
+		if arg == flag || strings.HasPrefix(arg, flag+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+// usesCratesToken reports whether a script logs in to or publishes to a registry.
+func usesCratesToken(script string) bool {
+	for _, args := range cargoCommands(script) {
+		sub := cargoSubcommand(args)
+		if sub == "login" || hasFlag(args, "--token") || (sub == "publish" && !hasFlag(args, "--dry-run")) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsCratesToken reports whether a job has a crates.io publish token.
+func holdsCratesToken(workflowEnv, job *yaml.Node) bool {
+	if hasTokenEnv(workflowEnv) || hasTokenEnv(mapGet(job, "env")) || anyScalarContains(job, cratesTokenSecret) {
+		return true
+	}
+	for _, step := range seq(mapGet(job, "steps")) {
+		step = resolve(step)
+		if usesAction(step, "rust-lang/crates-io-auth-action") || hasTokenEnv(mapGet(step, "env")) {
+			return true
+		}
+		if run := mapGet(step, "run"); run != nil && usesCratesToken(run.Value) {
+			return true
+		}
+	}
+	return false
+}
+
+// cargoCompiles returns the first cargo command in a script that may build or
+// run dependency code, or "".
+func cargoCompiles(script string) string {
+	for _, args := range cargoCommands(script) {
+		sub := cargoSubcommand(args)
+		switch {
+		case sub == "" || quietCargo[sub]:
+		case sub == "publish" || sub == "package":
+			if !hasFlag(args, "--no-verify") {
+				return "cargo " + sub + "` without `--no-verify"
+			}
+		default:
 			return "cargo " + sub
-		}
-		if sub == "publish" && !strings.Contains(" "+strings.Join(words, " ")+" ", " --no-verify ") {
-			return "cargo publish"
 		}
 	}
 	return ""
@@ -134,7 +195,7 @@ func checkPublishJobs(workflows []workflowDoc) []finding {
 		}
 		for i := 0; i+1 < len(jobs.Content); i += 2 {
 			id, job := jobs.Content[i].Value, resolve(jobs.Content[i+1])
-			if !mintsCratesToken(mapGet(w.root, "env"), job) {
+			if !holdsCratesToken(mapGet(w.root, "env"), job) {
 				continue
 			}
 			for _, step := range seq(mapGet(job, "steps")) {
@@ -142,7 +203,7 @@ func checkPublishJobs(workflows []workflowDoc) []finding {
 				var what string
 				if run := mapGet(step, "run"); run != nil {
 					if cmd := cargoCompiles(run.Value); cmd != "" {
-						what = "runs `" + cmd + "`, which executes every dependency's build scripts and proc macros"
+						what = "runs `" + cmd + "`, which can execute dependencies' build scripts and proc macros"
 					}
 				}
 				if cache := restoresCargoCache(step); cache != "" {
@@ -152,7 +213,7 @@ func checkPublishJobs(workflows []workflowDoc) []finding {
 					continue
 				}
 				findings = append(findings, finding{"WL008", w.uri, w.abspath, step.Line, fmt.Sprintf(
-					"Job '%s' obtains a crates.io token and also %s, so a compromised dependency "+
+					"Job '%s' holds a crates.io token and also %s, so a compromised dependency "+
 						"or cache can steal the token or alter what is published. Compile and test in "+
 						"a job without the token, and publish with `cargo publish --no-verify` and no cache.",
 					id, what)})

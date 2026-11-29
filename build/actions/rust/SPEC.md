@@ -1,6 +1,6 @@
 # Wrangle Rust Build Types
 
-**Status:** Phase 1 ecosystem research per [`docs/HOW_TO_ADD_A_BUILD_TYPE.md`](../../../docs/HOW_TO_ADD_A_BUILD_TYPE.md). The consumer-side checks are implemented ([`tools/cargo-lock-check/`](../../../tools/cargo-lock-check/SPEC.md), WL007, WL008); the build types are not: no `action.yml`, reusable workflow, example, or fixture exists yet. The load-bearing ecosystem claims were checked against upstream source and on GitHub-hosted runners; the runs are linked under [Evidence](#evidence). Claims not yet proven are listed under [Open questions](#open-questions).
+**Status:** Phase 1 ecosystem research per [`docs/HOW_TO_ADD_A_BUILD_TYPE.md`](../../../docs/HOW_TO_ADD_A_BUILD_TYPE.md). Of the consumer-side checks, the lockfile checks and lint rules are implemented ([`tools/cargo-lock-check/`](../../../tools/cargo-lock-check/SPEC.md), WL007, WL008); dependency pins and the build types are not: no `action.yml`, reusable workflow, example, or fixture exists yet. The load-bearing ecosystem claims were checked against upstream source and on GitHub-hosted runners; the runs are linked under [Evidence](#evidence). Claims not yet proven are listed under [Open questions](#open-questions).
 
 ## Overview
 
@@ -209,7 +209,7 @@ Teams already on cargo-vet lose nothing: its unsigned Trusted Publishing check a
 
 ### Publish-job hygiene
 
-`actions/publish-crate` is the paved path, and the safest publish job is one that only calls it. One lint rule guards hand-rolled jobs — **WL008 (error):** a job that mints a crates.io token (`crates-io-auth-action`, or a `CARGO_REGISTRY_TOKEN` secret) also compiles (`cargo build`, `test`, `check`, `clippy`, or `cargo publish` without `--no-verify`) or restores a Cargo cache. wrangle-lint's scope becomes supply-chain configuration generally rather than Dependabot configuration, so its SPEC's Scope section changes with it.
+`actions/publish-crate` is the paved path, and the safest publish job is one that only calls it. One lint rule guards hand-rolled jobs — **WL008 (error):** a job that holds a crates.io token (`crates-io-auth-action`, a registry-token `env`, `cargo login`, or a non-dry-run `cargo publish`) also runs a cargo command that may compile (anything outside a short non-compiling allowlist, including `cargo publish` / `cargo package` without `--no-verify`) or restores a Cargo cache. wrangle-lint's scope becomes supply-chain configuration generally rather than Dependabot configuration, so its SPEC's Scope section changes with it.
 
 ## What wrangle adds
 

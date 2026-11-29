@@ -26,18 +26,22 @@ and crates.io publish jobs (see [Scope](#scope)).
 | WL005 | warning | An updates entry has no `cooldown.default-days >= 7` — bumps land before the community can surface a supply-chain attack (7 days is a recommended baseline) |
 | WL006 | error | Workflows under `.github/workflows` pin actions with `uses:`, but no `github-actions` ecosystem is configured — those action pins never get update PRs |
 | WL007 | error | A workflow calls a wrangle Rust build workflow (`build_and_publish_crate.yml` / `build_and_publish_rustbin.yml`), but no `cargo` ecosystem is configured — `Cargo.lock` never gets update PRs |
-| WL008 | error | A job that obtains a crates.io token also compiles or restores a Cargo cache — dependency build scripts and proc macros run where the token can be stolen |
+| WL008 | error | A job that holds a crates.io token also runs a cargo command that may compile, or restores a Cargo cache — dependency build scripts and proc macros run where the token can be stolen |
 
 ### WL008 detail
 
-A job **obtains a token** when it runs `rust-lang/crates-io-auth-action`, has
-`CARGO_REGISTRY_TOKEN` in its `env` (workflow, job, or step level), or
-references `secrets.CARGO_REGISTRY_TOKEN` anywhere.
+A job **holds a token** when it runs `rust-lang/crates-io-auth-action`, has
+`CARGO_REGISTRY_TOKEN` or a `CARGO_REGISTRIES_<NAME>_TOKEN` in its `env`
+(workflow, job, or step level), references `secrets.CARGO_REGISTRY_TOKEN`
+anywhere, or runs `cargo login`, `cargo publish` (without `--dry-run`), or any
+cargo command with `--token`.
 
 Each step of such a job is flagged when it:
 
-- runs `cargo build`, `test`, `check`, or `clippy` (also behind `+toolchain`
-  or `cargo auditable`), or `cargo publish` without `--no-verify`; or
+- runs any cargo subcommand outside a short allowlist of ones that never build
+  or run dependency code (`quietCargo` in `publish.go`, e.g. `login`, `fmt`,
+  `metadata`), or `cargo publish` / `cargo package` without `--no-verify`.
+  Unknown subcommands and plugins are flagged; or
 - restores a Cargo cache: `Swatinem/rust-cache`,
   `mozilla-actions/sccache-action`, `actions-rust-lang/setup-rust-toolchain`
   without `cache: false`, or `actions/cache` (or `/restore`) whose `path`
@@ -73,10 +77,12 @@ tool-error cases a real scanner never produces on demand.
 - WL006 flags a missing `github-actions` ecosystem when workflows pin actions;
   inferring *other* missing ecosystems from build workflows or manifests (e.g.
   `build_and_publish_npm` but no `npm` entry) is still tracked in #409.
-- WL008 reads `run:` scripts as text, one command per line or `&&`/`;`
-  segment. It does not see cargo invoked through a script, `make`, or another
-  action, `cargo install`/`cargo run`, or a global flag that takes a separate
-  value before the subcommand (`cargo --config x build`).
+- WL008 reads `run:` scripts as text, not with a shell parser. It finds
+  `cargo` at the start of a command, after `&&`, `||`, `;`, `|`, `(`, and
+  keywords such as `if` and `!`. It does not see cargo invoked through a
+  script, `make`, `xargs`, or another action. A heredoc or quoted string with
+  a line that starts with `cargo` is read as a command, and a `--no-verify`
+  placed after a `$(...)` substitution is not seen (both false positives).
 - A *missing* `.github/dependabot.yml` has no line to anchor a comment to and is
   not inline-suppressible; the present-but-no-`updates` variant is (it's a real
   file), as is every other finding.
