@@ -399,7 +399,7 @@ func TestAPIRequestsAreSpacedAndIdentified(t *testing.T) {
 	if elapsed := time.Since(start); elapsed < 2*reg.apiInterval {
 		t.Errorf("3 API requests took %v, want at least %v", elapsed, 2*reg.apiInterval)
 	}
-	if len(f.agents) != 1 || !f.agents[userAgent] {
+	if len(f.agents) != 1 || !f.agents["wrangle-cargo-lock-check (https://github.com/TomHennen/wrangle)"] {
 		t.Errorf("User-Agent headers seen: %v, want only %q", f.agents, userAgent)
 	}
 }

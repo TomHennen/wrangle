@@ -20,7 +20,7 @@ const (
 	defaultIndexURL = "https://index.crates.io"
 	defaultAPIURL   = "https://crates.io"
 	// crates.io's data-access policy asks API clients to identify themselves.
-	userAgent = "wrangle-cargo-lock-check"
+	userAgent = "wrangle-cargo-lock-check (https://github.com/TomHennen/wrangle)"
 	// crates.io's data-access policy: at most one API request per second.
 	apiInterval      = time.Second
 	indexWorkers     = 8

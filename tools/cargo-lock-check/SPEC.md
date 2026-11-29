@@ -65,7 +65,7 @@ Follows the [crates.io data-access policy](https://crates.io/data-access):
   such requests, for the most recently published crates. The older ones in
   the window are not checked; the run says how many on stderr and in the
   SARIF run's `invocations[].toolExecutionNotifications`, never as a result.
-- Every request sends `User-Agent: wrangle-cargo-lock-check`.
+- Every request sends `User-Agent: wrangle-cargo-lock-check (https://github.com/TomHennen/wrangle)`, the contact the policy asks for.
 
 HTTP 429 and 5xx responses are retried with backoff. The first lookup that
 still fails stops the run. That failure, a malformed lockfile, or a recent version missing from the API's 25 most recent
