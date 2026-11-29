@@ -23,7 +23,6 @@ Design rationale is in the [Rust build-type spec](../../build/actions/rust/SPEC.
 | CLC002 | error | A locked crates.io version published less than `min-age-days` ago, or one with no publish time in the index (absent or removed version, or an entry without `pubtime`). | `pubtime` in the [sparse index](https://doc.rust-lang.org/cargo/reference/registry-index.html) |
 | CLC003 | warning | A locked version published in the last 30 days with an API token, when an earlier version of the crate was published through Trusted Publishing. | `trustpub_data` in the crates.io API |
 | CLC004 | warning | A `Cargo.toml` exists but no `Cargo.lock` does, so nothing was checked. Located at the shallowest manifest. | the source tree |
-| CLC005 | note | More crates needed the CLC003 lookup than one run's budget allows; says how many were skipped. | — |
 
 Every lockfile named `Cargo.lock` under the source tree is read, except under
 `.git`, `target`, `vendor`, and `node_modules`. Each finding is located at the
@@ -63,8 +62,9 @@ Follows the [crates.io data-access policy](https://crates.io/data-access):
 - **API** (`crates.io/api/v1/crates/<name>/versions`, at most one request per
   second): one request per crate that has a locked version published in the
   last 30 days, started at least one second apart. A run makes at most 120
-  such requests, most recently published crates first; the remainder is
-  reported once as CLC005, not as an error.
+  such requests, for the most recently published crates. The older ones in
+  the window are not checked; the run says how many on stderr and in the
+  SARIF run's `invocations[].toolExecutionNotifications`, never as a result.
 - Every request sends `User-Agent: wrangle-cargo-lock-check`.
 
 HTTP 429 and 5xx responses are retried with backoff. The first lookup that
@@ -87,6 +87,7 @@ not complete.
 - CLC003 sees only versions published in the last 30 days, and compares
   against the crate's 25 most recent releases.
 - A lockfile with many recently published crates costs about one second each
-  for CLC003, up to the 120-request budget.
-- CLC004 and CLC005 are results like any other: under `:fail` they fail the
-  check.
+  for CLC003, up to the 120-request budget. Past it, the crates published
+  longest ago within the 30 days get no CLC003 check, on this run or a later
+  one with the same lockfile.
+- CLC004 is a result like any other: under `:fail` it fails the check.

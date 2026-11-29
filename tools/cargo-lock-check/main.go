@@ -48,7 +48,6 @@ var rules = map[string]ruleMeta{
 	"CLC002": {"error", "7.0", "Locked version is younger than the adoption delay"},
 	"CLC003": {"warning", "5.0", "Locked version was token-published after trusted-published versions"},
 	"CLC004": {"warning", "4.0", "Cargo manifest without any Cargo.lock: nothing was checked"},
-	"CLC005": {"note", "1.0", "Publishing check skipped for some recently published crates"},
 }
 
 type finding struct {
@@ -214,6 +213,8 @@ type checker struct {
 	log io.Writer
 	// maxLookups caps publish-history requests per run.
 	maxLookups int
+	// notes says what the run left unchecked; they are not findings.
+	notes []string
 }
 
 func plural(n int) string {
@@ -312,16 +313,18 @@ func (c *checker) check(srcDir string) ([]finding, error) {
 
 	fmt.Fprintf(c.log, "cargo-lock-check: %d crate%s with a version published in the last %d days\n",
 		len(recent), plural(len(recent)), int(regressionWindow/day))
-	// Over budget, the most recently published crates are checked first.
+	// Over budget, the newest publishes are checked: they have had the least
+	// time for a compromise to be noticed.
 	lookups := sortedKeys(recent)
 	sort.SliceStable(lookups, func(i, j int) bool { return newest[lookups[i]].After(newest[lookups[j]]) })
 	if skipped := len(lookups) - c.maxLookups; skipped > 0 {
 		lookups = lookups[:c.maxLookups]
-		findings = append(findings, finding{"CLC005", registryPkgs[0].uri, 1, fmt.Sprintf(
-			"%d crates have a locked version published in the last %d days; the publishing check "+
-				"(CLC003) covered the %d most recently published and skipped the other %d to stay "+
-				"within the crates.io API rate limit. They are checked on later runs as the newer "+
-				"versions age out.", len(recent), int(regressionWindow/day), c.maxLookups, skipped)})
+		note := fmt.Sprintf("%d crates have a locked version published in the last %d days; the "+
+			"publishing check (CLC003) covered the %d most recently published and did not check "+
+			"the other %d, to stay within the crates.io API rate limit.",
+			len(recent), int(regressionWindow/day), c.maxLookups, skipped)
+		c.notes = append(c.notes, note)
+		fmt.Fprintf(c.log, "cargo-lock-check: %s\n", note)
 	}
 	regressed := map[string]string{}
 	for _, name := range lookups {
@@ -393,7 +396,7 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-func writeSARIF(findings []finding, outPath string) error {
+func writeSARIF(findings []finding, notes []string, outPath string) error {
 	rep := report.NewV210Report()
 	run := sarif.NewRunWithInformationURI("cargo-lock-check", "https://github.com/TomHennen/wrangle")
 
@@ -420,6 +423,15 @@ func writeSARIF(findings []finding, outPath string) error {
 					WithRegion(sarif.NewRegion().WithStartLine(f.line)),
 			))
 	}
+	if len(notes) > 0 {
+		var notifications []*sarif.Notification
+		for _, note := range notes {
+			notifications = append(notifications,
+				sarif.NewNotification().WithLevel("note").WithMessage(sarif.NewTextMessage(note)))
+		}
+		run.AddInvocation(sarif.NewInvocation().WithExecutionSuccessful(true).
+			WithToolExecutionNotifications(notifications))
+	}
 	rep.AddRun(run)
 	return rep.WriteFile(outPath)
 }
@@ -445,9 +457,17 @@ func run(args []string, stderr io.Writer) int {
 		return fail(err)
 	}
 	c := checker{reg: newHTTPRegistry(*indexURL, *apiURL), pol: pol, now: time.Now(), log: stderr, maxLookups: maxAPILookups}
-	findings, err := c.check(fs.Arg(0))
-	if err != nil {
+	if err := c.scan(fs.Arg(0), fs.Arg(1)); err != nil {
 		return fail(err)
+	}
+	return 0
+}
+
+// scan checks srcDir and writes the SARIF report.
+func (c *checker) scan(srcDir, outPath string) error {
+	findings, err := c.check(srcDir)
+	if err != nil {
+		return err
 	}
 	sort.SliceStable(findings, func(i, j int) bool {
 		a, b := findings[i], findings[j]
@@ -459,10 +479,7 @@ func run(args []string, stderr io.Writer) int {
 		}
 		return a.ruleID < b.ruleID
 	})
-	if err := writeSARIF(findings, fs.Arg(1)); err != nil {
-		return fail(err)
-	}
-	return 0
+	return writeSARIF(findings, c.notes, outPath)
 }
 
 func main() {

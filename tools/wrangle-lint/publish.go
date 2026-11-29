@@ -52,6 +52,7 @@ var (
 		"if": true, "then": true, "else": true, "elif": true, "while": true, "until": true,
 		"do": true, "!": true, "{": true,
 	}
+	shells = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true}
 	// Subcommands that never build or run dependency code.
 	quietCargo = map[string]bool{
 		"login": true, "logout": true, "owner": true, "yank": true, "fmt": true, "metadata": true,
@@ -73,22 +74,49 @@ func hasTokenEnv(env *yaml.Node) bool {
 	return false
 }
 
+func dropFlags(words []string) []string {
+	for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+		words = words[1:]
+	}
+	return words
+}
+
+// commandWords strips what may precede the command proper: keywords, env
+// assignments, a `case` pattern, `sh -c "`, `rustup run <toolchain>`.
+func commandWords(words []string) []string {
+	for len(words) > 0 {
+		w := words[0]
+		switch {
+		case commandPrefix[w] || envAssignment.MatchString(w) || strings.HasSuffix(w, ")"):
+			words = words[1:]
+		case shells[w]:
+			if words = dropFlags(words[1:]); len(words) > 0 {
+				words[0] = strings.TrimLeft(words[0], `"'`)
+			}
+		case w == "rustup" && len(words) > 1 && words[1] == "run":
+			if words = dropFlags(words[2:]); len(words) > 0 {
+				words = words[1:]
+			}
+		default:
+			return words
+		}
+	}
+	return nil
+}
+
 // cargoCommands returns the arguments of every cargo invocation in a script.
 func cargoCommands(script string) [][]string {
 	script = strings.ReplaceAll(script, "\\\n", " ")
 	var out [][]string
 	for _, line := range strings.Split(script, "\n") {
 		for _, command := range shellSeparators.Split(shellComment.ReplaceAllString(line, ""), -1) {
-			words := strings.Fields(command)
-			for len(words) > 0 && (commandPrefix[words[0]] || envAssignment.MatchString(words[0])) {
-				words = words[1:]
-			}
+			words := commandWords(strings.Fields(command))
 			if len(words) == 0 || (words[0] != "cargo" && !strings.HasSuffix(words[0], "/cargo")) {
 				continue
 			}
 			args := []string{}
 			for _, w := range words[1:] {
-				if w = strings.TrimRight(w, ")`"); w != "" {
+				if w = strings.TrimRight(w, ")`\"'"); w != "" {
 					args = append(args, w)
 				}
 			}

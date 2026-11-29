@@ -271,21 +271,42 @@ func TestLookupBudget(t *testing.T) {
 		pkgs = append(pkgs, pkg(fmt.Sprintf("c%03d", i), "1.0.0", crates))
 	}
 	root := writeTree(t, map[string]string{"Cargo.lock": lock(pkgs...)})
-	for _, tc := range []struct {
-		budget int
-		want   string
-	}{{5, ""}, {3, "CLC005"}} {
+	for _, tc := range []struct{ budget, notes int }{{5, 0}, {3, 1}} {
 		reg := &stubRegistry{now: at("2026-11-28T00:00:00Z")}
-		c := checker{reg: reg, pol: policy{}, now: reg.now, log: &bytes.Buffer{}, maxLookups: tc.budget}
-		got, err := c.check(root)
-		if err != nil || ids(got) != tc.want {
-			t.Fatalf("budget %d: findings = %q, err = %v", tc.budget, ids(got), err)
+		var log bytes.Buffer
+		c := checker{reg: reg, pol: policy{}, now: reg.now, log: &log, maxLookups: tc.budget}
+		out := filepath.Join(t.TempDir(), "out.sarif")
+		if err := c.scan(root, out); err != nil {
+			t.Fatalf("budget %d: %v", tc.budget, err)
 		}
 		if len(reg.history) != tc.budget || reg.history[0] != "c000" {
 			t.Errorf("budget %d: looked up %v, want the %d newest", tc.budget, reg.history, tc.budget)
 		}
-		if tc.want != "" && !strings.Contains(got[0].message, "skipped the other 2") {
-			t.Errorf("budget %d: message %q does not count the remainder", tc.budget, got[0].message)
+		// Skipped lookups are reported, but never as a result that fails the scan.
+		var doc struct {
+			Runs []struct {
+				Results     []json.RawMessage `json:"results"`
+				Invocations []struct {
+					Notifications []json.RawMessage `json:"toolExecutionNotifications"`
+				} `json:"invocations"`
+			} `json:"runs"`
+		}
+		raw, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		notes := 0
+		for _, inv := range doc.Runs[0].Invocations {
+			notes += len(inv.Notifications)
+		}
+		if len(doc.Runs[0].Results) != 0 || notes != tc.notes {
+			t.Errorf("budget %d: %d results, %d notifications, want 0 and %d", tc.budget, len(doc.Runs[0].Results), notes, tc.notes)
+		}
+		if said := strings.Contains(log.String(), "did not check the other 2"); said != (tc.notes == 1) {
+			t.Errorf("budget %d: log %q", tc.budget, log.String())
 		}
 	}
 }

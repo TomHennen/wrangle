@@ -93,6 +93,14 @@ func TestRustRules(t *testing.T) {
 			workflow: publishJob(mint + "      - run: if cargo build; then echo ok; fi\n      - run: (cd crate && cargo test)\n" +
 				"      - run: '! cargo test'\n      - run: true && cargo check\n      - run: out=$(cargo build 2>&1)\n"),
 			want: "WL008,WL008,WL008,WL008,WL008"},
+		{name: "WL008 cargo in a case arm, sh -c, and rustup run", config: cleanConfig,
+			workflow: publishJob(mint + "      - run: |\n          case \"$MODE\" in\n            a) cargo test ;;\n            *) true ;;\n          esac\n" +
+				"      - run: bash -c \"cargo test\"\n      - run: sh -euc 'cd crate && cargo build'\n" +
+				"      - run: rustup run stable cargo test\n      - run: rustup run --install nightly cargo bench\n"),
+			want: "WL008,WL008,WL008,WL008,WL008"},
+		{name: "WL008 quiet: allowlisted commands behind the same forms", config: cleanConfig,
+			workflow: publishJob(mint + "      - run: |\n          case \"$MODE\" in\n            a) cargo fmt --check ;;\n          esac\n" +
+				"          bash -c \"cargo publish --no-verify\"\n          rustup run stable cargo metadata\n          rustup show\n")},
 		{name: "WL008 token: --token with the adopter's secret name", config: cleanConfig,
 			workflow: publishJob("      - run: cargo test\n      - run: cargo publish --no-verify --token ${{ secrets.CRATES_IO_TOKEN }}\n"),
 			want:     "WL008"},

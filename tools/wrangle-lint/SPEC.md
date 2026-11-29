@@ -78,9 +78,10 @@ tool-error cases a real scanner never produces on demand.
   inferring *other* missing ecosystems from build workflows or manifests (e.g.
   `build_and_publish_npm` but no `npm` entry) is still tracked in #409.
 - WL008 reads `run:` scripts as text, not with a shell parser. It finds
-  `cargo` at the start of a command, after `&&`, `||`, `;`, `|`, `(`, and
-  keywords such as `if` and `!`. It does not see cargo invoked through a
-  script, `make`, `xargs`, or another action. A heredoc or quoted string with
+  `cargo` at the start of a command, after `&&`, `||`, `;`, `|`, `(`,
+  keywords such as `if` and `!`, a `case` pattern, `bash -c` / `sh -c`, and
+  `rustup run <toolchain>`. It does not see cargo invoked through a script,
+  `make`, `xargs`, `eval`, a shell variable or function, or another action. A heredoc or quoted string with
   a line that starts with `cargo` is read as a command, and a `--no-verify`
   placed after a `$(...)` substitution is not seen (both false positives).
 - A *missing* `.github/dependabot.yml` has no line to anchor a comment to and is
