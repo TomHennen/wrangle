@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -110,7 +111,7 @@ func checkTree(t *testing.T, f *fakeCratesIO, now string, files map[string]strin
 	if err != nil {
 		return nil, err
 	}
-	c := checker{reg: f.registry(), pol: pol, now: at(now), log: &bytes.Buffer{}}
+	c := checker{reg: f.registry(), pol: pol, now: at(now), log: &bytes.Buffer{}, maxLookups: maxAPILookups}
 	return c.check(root)
 }
 
@@ -215,6 +216,96 @@ func TestEveryLockfileIsChecked(t *testing.T) {
 	}
 	if f.indexHits.Load() != 1 {
 		t.Errorf("index requests = %d, want 1 (one per distinct crate)", f.indexHits.Load())
+	}
+}
+
+func TestManifestWithoutLockfile(t *testing.T) {
+	f := newFakeCratesIO(t)
+	manifest := "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n"
+	got, err := checkTree(t, f, "2026-11-28T00:00:00Z", map[string]string{
+		"crates/lib/Cargo.toml": manifest, "Cargo.toml": "[workspace]\n", "target/Cargo.lock": lock(),
+	})
+	if err != nil || len(got) != 1 || got[0].ruleID != "CLC004" || got[0].uri != "Cargo.toml" {
+		t.Errorf("manifest without lockfile: findings = %+v, err = %v", got, err)
+	}
+	got, err = checkTree(t, f, "2026-11-28T00:00:00Z", map[string]string{"README.md": "no Rust here\n"})
+	if err != nil || len(got) != 0 {
+		t.Errorf("no Rust: findings = %+v, err = %v", got, err)
+	}
+	got, err = checkTree(t, f, "2026-11-28T00:00:00Z", map[string]string{
+		"Cargo.toml": manifest, "Cargo.lock": lock(pkg("lib", "0.1.0", "")),
+	})
+	if err != nil || len(got) != 0 {
+		t.Errorf("manifest with lockfile: findings = %+v, err = %v", got, err)
+	}
+}
+
+// stubRegistry serves crates c000.. published one hour apart, c000 newest.
+type stubRegistry struct {
+	now     time.Time
+	history []string
+}
+
+func (s *stubRegistry) published(name string) time.Time {
+	var n int
+	fmt.Sscanf(name, "c%d", &n)
+	return s.now.Add(-time.Duration(n+1) * time.Hour)
+}
+
+func (s *stubRegistry) pubtimes(names map[string]bool) (map[string]map[string]time.Time, error) {
+	out := map[string]map[string]time.Time{}
+	for name := range names {
+		out[name] = map[string]time.Time{"1.0.0": s.published(name)}
+	}
+	return out, nil
+}
+
+func (s *stubRegistry) publishHistory(name string) ([]publishedVersion, error) {
+	s.history = append(s.history, name)
+	return []publishedVersion{{Num: "1.0.0", CreatedAt: s.published(name)}}, nil
+}
+
+func TestLookupBudget(t *testing.T) {
+	var pkgs []string
+	for i := 0; i < 5; i++ {
+		pkgs = append(pkgs, pkg(fmt.Sprintf("c%03d", i), "1.0.0", crates))
+	}
+	root := writeTree(t, map[string]string{"Cargo.lock": lock(pkgs...)})
+	for _, tc := range []struct {
+		budget int
+		want   string
+	}{{5, ""}, {3, "CLC005"}} {
+		reg := &stubRegistry{now: at("2026-11-28T00:00:00Z")}
+		c := checker{reg: reg, pol: policy{}, now: reg.now, log: &bytes.Buffer{}, maxLookups: tc.budget}
+		got, err := c.check(root)
+		if err != nil || ids(got) != tc.want {
+			t.Fatalf("budget %d: findings = %q, err = %v", tc.budget, ids(got), err)
+		}
+		if len(reg.history) != tc.budget || reg.history[0] != "c000" {
+			t.Errorf("budget %d: looked up %v, want the %d newest", tc.budget, reg.history, tc.budget)
+		}
+		if tc.want != "" && !strings.Contains(got[0].message, "skipped the other 2") {
+			t.Errorf("budget %d: message %q does not count the remainder", tc.budget, got[0].message)
+		}
+	}
+}
+
+func TestIndexFailureStopsEarly(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	names := map[string]bool{}
+	for i := 0; i < 400; i++ {
+		names[fmt.Sprintf("c%03d", i)] = true
+	}
+	if _, err := newHTTPRegistry(srv.URL, srv.URL).pubtimes(names); err == nil {
+		t.Fatal("want an error")
+	}
+	if n := hits.Load(); n > 4*indexWorkers {
+		t.Errorf("%d requests after the first failure, want at most %d", n, 4*indexWorkers)
 	}
 }
 

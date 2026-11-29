@@ -22,10 +22,13 @@ Design rationale is in the [Rust build-type spec](../../build/actions/rust/SPEC.
 | CLC001 | error | A locked package whose `source` is not crates.io and is not in `allowed-sources`. Packages with no `source` (workspace members, path dependencies) pass. | the lockfile |
 | CLC002 | error | A locked crates.io version published less than `min-age-days` ago, or one with no publish time in the index (absent or removed version, or an entry without `pubtime`). | `pubtime` in the [sparse index](https://doc.rust-lang.org/cargo/reference/registry-index.html) |
 | CLC003 | warning | A locked version published in the last 30 days with an API token, when an earlier version of the crate was published through Trusted Publishing. | `trustpub_data` in the crates.io API |
+| CLC004 | warning | A `Cargo.toml` exists but no `Cargo.lock` does, so nothing was checked. Located at the shallowest manifest. | the source tree |
+| CLC005 | note | More crates needed the CLC003 lookup than one run's budget allows; says how many were skipped. | — |
 
 Every lockfile named `Cargo.lock` under the source tree is read, except under
 `.git`, `target`, `vendor`, and `node_modules`. Each finding is located at the
-package's `[[package]]` line.
+package's `[[package]]` line. A tree with neither a `Cargo.lock` nor a
+`Cargo.toml` is a clean scan.
 
 ## Configuration
 
@@ -59,11 +62,13 @@ Follows the [crates.io data-access policy](https://crates.io/data-access):
   crate, eight at a time.
 - **API** (`crates.io/api/v1/crates/<name>/versions`, at most one request per
   second): one request per crate that has a locked version published in the
-  last 30 days, started at least one second apart.
+  last 30 days, started at least one second apart. A run makes at most 120
+  such requests, most recently published crates first; the remainder is
+  reported once as CLC005, not as an error.
 - Every request sends `User-Agent: wrangle-cargo-lock-check`.
 
-HTTP 429 and 5xx responses are retried with backoff. A lookup that still fails,
-a malformed lockfile, or a recent version missing from the API's 25 most recent
+HTTP 429 and 5xx responses are retried with backoff. The first lookup that
+still fails stops the run. That failure, a malformed lockfile, or a recent version missing from the API's 25 most recent
 releases is a tool error (exit 2): the tool never reports a clean scan it could
 not complete.
 
@@ -82,4 +87,6 @@ not complete.
 - CLC003 sees only versions published in the last 30 days, and compares
   against the crate's 25 most recent releases.
 - A lockfile with many recently published crates costs about one second each
-  for CLC003.
+  for CLC003, up to the 120-request budget.
+- CLC004 and CLC005 are results like any other: under `:fail` they fail the
+  check.

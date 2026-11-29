@@ -23,7 +23,7 @@ setup() {
     PATH="$BIN_DIR:$PATH"
 }
 
-@test "no Cargo.lock: exit 0 with an empty SARIF" {
+@test "no Rust in the tree: exit 0 with an empty SARIF" {
     run "$ADAPTER" "$SRC" "$OUT"
     [ "$status" -eq 0 ]
     [ "$(jq '.runs[0].results | length' "$OUT/output.sarif")" -eq 0 ]

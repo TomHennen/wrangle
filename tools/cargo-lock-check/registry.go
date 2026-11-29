@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -155,6 +156,7 @@ func (r *httpRegistry) pubtimes(names map[string]bool) (map[string]map[string]ti
 		mu       sync.Mutex
 		wg       sync.WaitGroup
 		firstErr error
+		failed   atomic.Bool
 		out      = map[string]map[string]time.Time{}
 		work     = make(chan string)
 	)
@@ -163,10 +165,14 @@ func (r *httpRegistry) pubtimes(names map[string]bool) (map[string]map[string]ti
 		go func() {
 			defer wg.Done()
 			for name := range work {
+				if failed.Load() {
+					continue
+				}
 				versions, err := r.crateIndex(name)
 				mu.Lock()
 				if err != nil && firstErr == nil {
 					firstErr = err
+					failed.Store(true)
 				}
 				out[name] = versions
 				mu.Unlock()
@@ -174,6 +180,9 @@ func (r *httpRegistry) pubtimes(names map[string]bool) (map[string]map[string]ti
 		}()
 	}
 	for _, name := range sortedKeys(names) {
+		if failed.Load() {
+			break
+		}
 		work <- name
 	}
 	close(work)

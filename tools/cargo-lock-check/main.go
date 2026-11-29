@@ -32,7 +32,9 @@ const (
 	// Versions published longer ago than this are not checked for a publishing
 	// regression: each check costs a rate-limited crates.io API request.
 	regressionWindow = 30 * 24 * time.Hour
-	day              = 24 * time.Hour
+	// At one request per second this keeps the run well inside the adapter timeout.
+	maxAPILookups = 120
+	day           = 24 * time.Hour
 )
 
 var skipDirs = map[string]bool{".git": true, "target": true, "vendor": true, "node_modules": true}
@@ -45,6 +47,8 @@ var rules = map[string]ruleMeta{
 	"CLC001": {"error", "8.0", "Locked package comes from a source other than crates.io"},
 	"CLC002": {"error", "7.0", "Locked version is younger than the adoption delay"},
 	"CLC003": {"warning", "5.0", "Locked version was token-published after trusted-published versions"},
+	"CLC004": {"warning", "4.0", "Cargo manifest without any Cargo.lock: nothing was checked"},
+	"CLC005": {"note", "1.0", "Publishing check skipped for some recently published crates"},
 }
 
 type finding struct {
@@ -168,9 +172,11 @@ func parseLock(path string) ([]lockPackage, error) {
 	return doc.Package, nil
 }
 
-// findLocks returns src-relative slash paths of every Cargo.lock.
-func findLocks(srcDir string) ([]string, error) {
+// findLocks returns src-relative slash paths of every Cargo.lock, and of the
+// shallowest Cargo.toml ("" when there is none).
+func findLocks(srcDir string) ([]string, string, error) {
 	var out []string
+	manifest := ""
 	err := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -181,17 +187,24 @@ func findLocks(srcDir string) ([]string, error) {
 			}
 			return nil
 		}
-		if d.Name() == "Cargo.lock" {
-			rel, err := filepath.Rel(srcDir, path)
-			if err != nil {
-				return err
-			}
-			out = append(out, filepath.ToSlash(rel))
+		if d.Name() != "Cargo.lock" && d.Name() != "Cargo.toml" {
+			return nil
+		}
+		rel, err := filepath.Rel(srcDir, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		switch {
+		case d.Name() == "Cargo.lock":
+			out = append(out, rel)
+		case manifest == "" || strings.Count(rel, "/") < strings.Count(manifest, "/"):
+			manifest = rel
 		}
 		return nil
 	})
 	sort.Strings(out)
-	return out, err
+	return out, manifest, err
 }
 
 type checker struct {
@@ -199,6 +212,8 @@ type checker struct {
 	pol policy
 	now time.Time
 	log io.Writer
+	// maxLookups caps publish-history requests per run.
+	maxLookups int
 }
 
 func plural(n int) string {
@@ -209,9 +224,14 @@ func plural(n int) string {
 }
 
 func (c *checker) check(srcDir string) ([]finding, error) {
-	locks, err := findLocks(srcDir)
+	locks, manifest, err := findLocks(srcDir)
 	if err != nil {
 		return nil, err
+	}
+	if len(locks) == 0 && manifest != "" {
+		return []finding{{"CLC004", manifest, 1, "This repository has a Cargo manifest but no " +
+			"Cargo.lock, so no dependency was checked. Commit Cargo.lock (`cargo generate-lockfile`) " +
+			"so the locked versions can be checked."}}, nil
 	}
 	type located struct {
 		uri string
@@ -253,6 +273,7 @@ func (c *checker) check(srcDir string) ([]finding, error) {
 
 	// crate -> locked versions recent enough to need the publishing check.
 	recent := map[string]map[string]bool{}
+	newest := map[string]time.Time{}
 	for _, lp := range registryPkgs {
 		p := lp.pkg
 		id := p.Name + "@" + p.Version
@@ -283,13 +304,27 @@ func (c *checker) check(srcDir string) ([]finding, error) {
 				recent[p.Name] = map[string]bool{}
 			}
 			recent[p.Name][p.Version] = true
+			if pub.After(newest[p.Name]) {
+				newest[p.Name] = pub
+			}
 		}
 	}
 
 	fmt.Fprintf(c.log, "cargo-lock-check: %d crate%s with a version published in the last %d days\n",
 		len(recent), plural(len(recent)), int(regressionWindow/day))
+	// Over budget, the most recently published crates are checked first.
+	lookups := sortedKeys(recent)
+	sort.SliceStable(lookups, func(i, j int) bool { return newest[lookups[i]].After(newest[lookups[j]]) })
+	if skipped := len(lookups) - c.maxLookups; skipped > 0 {
+		lookups = lookups[:c.maxLookups]
+		findings = append(findings, finding{"CLC005", registryPkgs[0].uri, 1, fmt.Sprintf(
+			"%d crates have a locked version published in the last %d days; the publishing check "+
+				"(CLC003) covered the %d most recently published and skipped the other %d to stay "+
+				"within the crates.io API rate limit. They are checked on later runs as the newer "+
+				"versions age out.", len(recent), int(regressionWindow/day), c.maxLookups, skipped)})
+	}
 	regressed := map[string]string{}
-	for _, name := range sortedKeys(recent) {
+	for _, name := range lookups {
 		history, err := c.reg.publishHistory(name)
 		if err != nil {
 			return nil, err
@@ -409,7 +444,7 @@ func run(args []string, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	c := checker{reg: newHTTPRegistry(*indexURL, *apiURL), pol: pol, now: time.Now(), log: stderr}
+	c := checker{reg: newHTTPRegistry(*indexURL, *apiURL), pol: pol, now: time.Now(), log: stderr, maxLookups: maxAPILookups}
 	findings, err := c.check(fs.Arg(0))
 	if err != nil {
 		return fail(err)
