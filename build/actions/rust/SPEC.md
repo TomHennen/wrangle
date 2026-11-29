@@ -370,6 +370,7 @@ Runs in [`TomHennen/wrangle-agent-playground`](https://github.com/TomHennen/wran
 | Is there a macOS profile that blocks egress but keeps localhost? Does the syft adapter read auditable binaries? | Yes, with split localhost rules; yes, unchanged. | [46028138803](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46028138803), [46027057472](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46027057472), branch `exp/rust-bin` |
 | How many real projects break under the sandbox? | Build: 4 of 45, all downloading build scripts. Test runs: about one in ten of the rest. `cargo package --offline`: 7 of 15 libraries, sandbox or not. | [46014779336](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46014779336), branch `exp/rust-breakage` |
 | Can a workflow read another public repo's attestations? | Yes, with the default token or none. | [46004392882](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46004392882), branch `exp/rust-attest` |
+| Does `rustbin` release four native targets end to end, and do consumers reject a changed byte, another archive's URL, and another tag's URL? Do the helper scripts run on `windows-2025`? | Yes; yes, all three; no — `lib/download_verify.sh` fails there. | [46244998641](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46244998641), [46234125490](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46234125490), branch `exp/rust-bin-e2e` (2026-11-29) |
 
 Upstream sources:
 
