@@ -47,9 +47,6 @@ outputs:
   toolchain:
     description: "The Cargo version that packaged the crate; repackaging needs the same one to reproduce the digest"
     value: ${{ steps.package.outputs.toolchain }}
-  dist-dir:
-    description: "Directory holding the packaged .crate"
-    value: ${{ runner.temp }}/wrangle-crate-dist
   shortname:
     description: "Path-derived short name for artifact namespacing"
     value: ${{ steps.package.outputs.shortname }}

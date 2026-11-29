@@ -9,11 +9,16 @@
 set -euo pipefail
 set -f
 
+# Test seam: nothing outside the bats suites sets it.
 WRANGLE_MIN_PUBLISH_AGE="${WRANGLE_MIN_PUBLISH_AGE:-7 days}"
 
 # Runs cargo with the publish-age cooldown as --config flags, which outrank a
 # checked-in .cargo/config.toml that would relax it.
 cargo_with_cooldown() {
+    if [[ ! "$WRANGLE_MIN_PUBLISH_AGE" =~ ^[0-9]+\ days$ ]]; then
+        printf 'wrangle: invalid WRANGLE_MIN_PUBLISH_AGE: %s\n' "$WRANGLE_MIN_PUBLISH_AGE" >&2
+        return 1
+    fi
     cargo "$@" \
         --config "registry.global-min-publish-age=\"$WRANGLE_MIN_PUBLISH_AGE\"" \
         --config "registries.crates-io.min-publish-age=\"$WRANGLE_MIN_PUBLISH_AGE\"" \

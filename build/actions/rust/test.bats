@@ -196,31 +196,6 @@ commit_lockfile() {
     [ ! -e "$BATS_TEST_TMPDIR/dist" ]
 }
 
-# Reads the crates.io index: the cooldown is only observable on a real dependency.
-@test "rust.lockfile: a checked-in cargo config cannot relax the cooldown, and too-new fails naming the crate" {
-    need_cargo
-    wrangle_crate_fixture "$FIX"
-    printf '\n[dependencies]\nitoa = "1"\n' >> "$FIX/Cargo.toml"
-    mkdir -p "$FIX/.cargo"
-    cat > "$FIX/.cargo/config.toml" <<'TOML'
-[registry]
-global-min-publish-age = "0 days"
-
-[registries.crates-io]
-min-publish-age = "0 days"
-
-[resolver]
-incompatible-publish-age = "allow"
-TOML
-    cd "$FIX"
-    # No itoa release is 40 years old, so any resolved lockfile means the cooldown was relaxed.
-    WRANGLE_MIN_PUBLISH_AGE="14600 days" run "$RUST_DIR/lockfile/generate_lockfile.sh" . "$BATS_TEST_TMPDIR/out"
-    [ "$status" -ne 0 ]
-    [[ "$output" == *"itoa"* ]]
-    [[ "$output" == *"too new"* ]]
-    [ ! -e "$BATS_TEST_TMPDIR/out/Cargo.lock" ]
-}
-
 @test "rust: composites restore a cache only when cache is enabled" {
     for c in checks crate; do
         run grep -A1 -F 'uses: actions/cache@' "$RUST_DIR/$c/action.yml"

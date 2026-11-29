@@ -21,7 +21,7 @@ skip_or_fail() {
     skip "$1"
 }
 
-# need_cargo: the Rust tests run real cargo against dependency-free fixtures (no network).
+# need_cargo: the Rust tests run real cargo.
 need_cargo() {
     command -v cargo >/dev/null 2>&1 || skip_or_fail "cargo not on PATH"
 }
