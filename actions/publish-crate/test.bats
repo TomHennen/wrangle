@@ -144,6 +144,7 @@ write_index() {
     sed -i '/"vers":"0.1.0"/d' "$BATS_TEST_TMPDIR/index/wr/-f/wr-fixture"
     run "$SCRIPT" published
     [ "$status" -eq 0 ]
+    [[ "$output" == *"not on crates.io yet"* ]]
     grep -qx 'already-published=false' "$GITHUB_OUTPUT"
 }
 
@@ -154,11 +155,23 @@ write_index() {
     run "$SCRIPT" published
     [ "$status" -eq 0 ]
     [[ "$output" == *"already on crates.io with the verified digest"* ]]
+    [[ "$output" != *"YANKED"* ]]
     grep -qx 'already-published=true' "$GITHUB_OUTPUT"
     run grep -A2 -F 'uses: rust-lang/crates-io-auth-action@' "$ACTION"
     [[ "$output" == *"steps.index.outputs.already-published != 'true'"* ]]
     run grep -A2 -F 'id: publish' "$ACTION"
     [[ "$output" == *"steps.index.outputs.already-published != 'true'"* ]]
+}
+
+@test "publish-crate: an already-published version that is yanked says so and still skips the upload" {
+    build_and_clone
+    cd "$CHECKOUT"
+    write_index "$DIGEST"
+    sed -i 's/"vers":"0.1.0",/"vers":"0.1.0","yanked":true,/' "$BATS_TEST_TMPDIR/index/wr/-f/wr-fixture"
+    run "$SCRIPT" published
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"wr-fixture@0.1.0 is YANKED"* ]]
+    grep -qx 'already-published=true' "$GITHUB_OUTPUT"
 }
 
 @test "publish-crate: a version already on crates.io with another digest fails before any token" {

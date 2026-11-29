@@ -66,18 +66,19 @@ index_path() {
     esac
 }
 
-# Prints the cksum the index records for <name> <version>; empty if not
-# listed. Fails when the index cannot be read.
-index_cksum() {
+# Prints <cksum>\t<yanked: true|false> as the index records <name> <version>;
+# empty if not listed. Fails when the index cannot be read.
+index_entry() {
     local name="$1" version="$2"
     local url body status
     url="${WRANGLE_CRATES_INDEX:-https://index.crates.io}/$(index_path "$name")"
     body="$(mktemp "${RUNNER_TEMP:-/tmp}/wrangle-crate-index.XXXXXX")"
     status="$(curl --silent --show-error --location --user-agent wrangle-publish-crate \
         --output "$body" --write-out '%{http_code}' "$url")" || status="unreadable"
+    # curl reports 000 for a file:// index.
+    [[ "$status" == "000" && "$url" == file://* ]] && status=200
     case "$status" in
-        # 000: a file:// index.
-        200|000) jq -r --arg v "$version" 'select(.vers == $v) | .cksum' "$body" ;;
+        200) jq -r --arg v "$version" 'select(.vers == $v) | [.cksum, (.yanked // false | tostring)] | @tsv' "$body" ;;
         404) ;;
         *) return 1 ;;
     esac
@@ -124,20 +125,25 @@ precheck() {
 # Writes already-published=true|false. A version crates.io already serves is
 # never uploaded again: same digest is success, another digest is an error.
 published() {
-    local name version expected cksum
+    local name version expected entry cksum yanked
     name="$(crate_name)"
     version="$(crate_version)"
     expected="$(sha256_of "$(verified_crate)")"
-    cksum="$(index_cksum "$name" "$version")" \
+    entry="$(index_entry "$name" "$version")" \
         || die "cannot read the crates.io index for $name. Nothing was uploaded."
-    if [[ -z "$cksum" ]]; then
+    if [[ -z "$entry" ]]; then
+        printf '%s@%s is not on crates.io yet; requesting a token.\n' "$name" "$version"
         printf 'already-published=false\n' >> "$GITHUB_OUTPUT"
         return 0
     fi
+    IFS=$'\t' read -r cksum yanked <<<"$entry"
     [[ "$cksum" == "$expected" ]] \
         || die "crates.io already serves $name@$version as sha256:$cksum, not the verified sha256:$expected. Nothing was uploaded."
     printf '%s@%s is already on crates.io with the verified digest sha256:%s. Skipping the token and the upload.\n' \
         "$name" "$version" "$expected"
+    if [[ "$yanked" == "true" ]]; then
+        printf 'Note: %s@%s is YANKED on crates.io; this run did not change that.\n' "$name" "$version"
+    fi
     printf 'already-published=true\n' >> "$GITHUB_OUTPUT"
 }
 
@@ -168,7 +174,7 @@ gate() {
         || die "cargo publish uploaded sha256:$actual, not the verified sha256:$expected. $yank"
 
     for (( i = 1; i <= INDEX_ATTEMPTS; i++ )); do
-        cksum="$(index_cksum "$name" "$version")" || cksum=""
+        IFS=$'\t' read -r cksum _ < <(index_entry "$name" "$version") || cksum=""
         [[ -n "$cksum" ]] && break
         sleep "$INDEX_DELAY"
     done
