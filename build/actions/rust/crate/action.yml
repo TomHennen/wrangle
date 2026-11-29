@@ -22,6 +22,10 @@ inputs:
       builds.
     required: false
     default: "enabled"
+  dist-artifact-name:
+    description: "Upload the packaged .crate under this artifact name before the verifying build runs any dependency code. Empty uploads nothing."
+    required: false
+    default: ""
   sbom-tool:
     description: "Wrangle's default SBOM tool, or one you define yourself in `.wrangle/tools.json`."
     required: false
@@ -88,6 +92,14 @@ runs:
         set -euo pipefail
         "${{ github.action_path }}/../../../../lib/stop_commands_guard.sh" run \
           "${{ github.action_path }}/package_crate.sh" "$INPUT_PATH" "$INPUT_PACKAGE" "$DIST_DIR"
+
+    # Before the verifying build, so no dependency code can change the uploaded bytes.
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      if: inputs.dist-artifact-name != ''
+      with:
+        name: ${{ inputs.dist-artifact-name }}
+        path: ${{ runner.temp }}/wrangle-crate-dist/
+        if-no-files-found: error
 
     - name: Verifying build
       shell: bash

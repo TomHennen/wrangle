@@ -24,7 +24,7 @@ fi
 
 "$SCRIPT_DIR/../../../lib/validate_path.sh" "$INPUT_PATH"
 
-if [[ ! "$INPUT_PACKAGE" =~ ^[A-Za-z0-9_-]*$ ]]; then
+if [[ ! "$INPUT_PACKAGE" =~ ^([A-Za-z0-9_][A-Za-z0-9_-]*)?$ ]]; then
     printf 'Error: invalid package name: %s\n' "$INPUT_PACKAGE" >&2
     exit 1
 fi

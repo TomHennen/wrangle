@@ -9,6 +9,25 @@
 set -euo pipefail
 set -f
 
+WRANGLE_MIN_PUBLISH_AGE="${WRANGLE_MIN_PUBLISH_AGE:-7 days}"
+
+# Runs cargo with the publish-age cooldown as --config flags, which outrank a
+# checked-in .cargo/config.toml that would relax it.
+cargo_with_cooldown() {
+    cargo "$@" \
+        --config "registry.global-min-publish-age=\"$WRANGLE_MIN_PUBLISH_AGE\"" \
+        --config "registries.crates-io.min-publish-age=\"$WRANGLE_MIN_PUBLISH_AGE\"" \
+        --config 'resolver.incompatible-publish-age="deny"'
+}
+
+# Only a released Cargo can be reinstalled to reproduce the .crate bytes at publish.
+require_release_toolchain() {
+    if [[ ! "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        printf 'wrangle: toolchain must be a released Cargo version (X.Y.Z), got: %s\n' "${1:-<empty>}" >&2
+        return 1
+    fi
+}
+
 # Cargo resolves a fresh lockfile under --locked when none exists.
 require_lockfile() {
     local path="$1"

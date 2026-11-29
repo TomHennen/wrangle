@@ -57,6 +57,8 @@ commit_lockfile() {
     [ "$status" -ne 0 ]
     run "$RUST_DIR/validate_inputs.sh" fix 'a;b' enabled
     [ "$status" -ne 0 ]
+    run "$RUST_DIR/validate_inputs.sh" fix '--offline' enabled
+    [ "$status" -ne 0 ]
     run "$RUST_DIR/validate_inputs.sh" fix my_crate-2 enabled
     [ "$status" -eq 0 ]
 }
@@ -92,8 +94,6 @@ commit_lockfile() {
     [ "$status" -eq 0 ]
     run cargo_supports_min_publish_age 1.101.0-nightly
     [ "$status" -eq 0 ]
-    grep -q 'CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="$MIN_PUBLISH_AGE" cargo generate-lockfile' \
-        "$RUST_DIR/lockfile/generate_lockfile.sh"
 }
 
 # --- crate/ ---
@@ -168,6 +168,57 @@ commit_lockfile() {
         [ "$status" -eq 0 ]
         [[ "$output" == *'lib/stop_commands_guard.sh" run'* ]]
     done
+    publish="$REPO_ROOT/actions/publish-crate/action.yml"
+    [ "$(grep -c -F '/publish_crate.sh" ' "$publish")" -eq 4 ]
+    [ "$(grep -B1 -F '/publish_crate.sh" ' "$publish" | grep -c -F 'lib/stop_commands_guard.sh" run')" -eq 4 ]
+}
+
+@test "rust.crate: the .crate is uploaded before the verifying build runs dependency code" {
+    upload="$(grep -n -F "if: inputs.dist-artifact-name != ''" "$RUST_DIR/crate/action.yml" | cut -d: -f1)"
+    package="$(grep -n -F 'name: Package the crate' "$RUST_DIR/crate/action.yml" | cut -d: -f1)"
+    verify="$(grep -n -F 'name: Verifying build' "$RUST_DIR/crate/action.yml" | cut -d: -f1)"
+    [ "$package" -lt "$upload" ]
+    [ "$upload" -lt "$verify" ]
+    run grep -F 'dist-artifact-name: ${{ needs.prep.outputs.dist }}' "$REPO_ROOT/.github/workflows/build_and_publish_crate.yml"
+    [ "$status" -eq 0 ]
+}
+
+@test "rust.crate: a nightly or beta Cargo fails before anything is packaged" {
+    wrangle_crate_fixture "$FIX"
+    # Stands in for a nightly cargo, which the unit suite cannot install offline.
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    printf '#!/bin/bash\nprintf "cargo 1.101.0-nightly (abc 2026-01-01)\\n"\n' > "$BATS_TEST_TMPDIR/bin/cargo"
+    chmod +x "$BATS_TEST_TMPDIR/bin/cargo"
+    cd "$FIX"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run "$RUST_DIR/crate/package_crate.sh" . "" "$BATS_TEST_TMPDIR/dist"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"released Cargo version (X.Y.Z), got: 1.101.0-nightly"* ]]
+    [ ! -e "$BATS_TEST_TMPDIR/dist" ]
+}
+
+# Reads the crates.io index: the cooldown is only observable on a real dependency.
+@test "rust.lockfile: a checked-in cargo config cannot relax the cooldown, and too-new fails naming the crate" {
+    need_cargo
+    wrangle_crate_fixture "$FIX"
+    printf '\n[dependencies]\nitoa = "1"\n' >> "$FIX/Cargo.toml"
+    mkdir -p "$FIX/.cargo"
+    cat > "$FIX/.cargo/config.toml" <<'TOML'
+[registry]
+global-min-publish-age = "0 days"
+
+[registries.crates-io]
+min-publish-age = "0 days"
+
+[resolver]
+incompatible-publish-age = "allow"
+TOML
+    cd "$FIX"
+    # No itoa release is 40 years old, so any resolved lockfile means the cooldown was relaxed.
+    WRANGLE_MIN_PUBLISH_AGE="14600 days" run "$RUST_DIR/lockfile/generate_lockfile.sh" . "$BATS_TEST_TMPDIR/out"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"itoa"* ]]
+    [[ "$output" == *"too new"* ]]
+    [ ! -e "$BATS_TEST_TMPDIR/out/Cargo.lock" ]
 }
 
 @test "rust: composites restore a cache only when cache is enabled" {

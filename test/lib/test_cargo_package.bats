@@ -25,19 +25,26 @@ sha() {
     [ ! -e "$FIX/target" ]
 }
 
-@test "cargo_package: a placed lockfile is git-excluded and packages cleanly" {
+@test "cargo_package: a placed lockfile below the repo root packages only because it is git-excluded" {
     need_cargo
-    wrangle_crate_fixture "$FIX"
-    ( cd "$FIX" && cargo generate-lockfile )
-    mv "$FIX/Cargo.lock" "$BATS_TEST_TMPDIR/Cargo.lock"
+    wrangle_crate_fixture "$FIX/sub"
+    rm -rf "$FIX/sub/.git"
+    git -C "$FIX" init -q
+    git -C "$FIX" add -A
+    git -C "$FIX" -c user.email=test@example.com -c user.name=test commit -qm init
+    ( cd "$FIX/sub" && cargo generate-lockfile )
+    mv "$FIX/sub/Cargo.lock" "$BATS_TEST_TMPDIR/Cargo.lock"
 
-    "$PKG" place-lockfile "$FIX" "$BATS_TEST_TMPDIR/Cargo.lock"
+    "$PKG" place-lockfile "$FIX/sub" "$BATS_TEST_TMPDIR/Cargo.lock"
     [ -z "$(git -C "$FIX" status --porcelain)" ]
-
-    run "$PKG" package "$FIX"
+    run "$PKG" package "$FIX/sub"
     [ "$status" -eq 0 ]
-    [ -f "$FIX/target/package/wr-fixture-0.1.0.crate" ]
-    [[ "${lines[-1]}" == "$FIX/target/package/wr-fixture-0.1.0.crate" ]]
+    [[ "${lines[-1]}" == "$FIX/sub/target/package/wr-fixture-0.1.0.crate" ]]
+
+    : > "$FIX/.git/info/exclude"
+    run "$PKG" package "$FIX/sub"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Cargo.lock"* ]]
 }
 
 @test "cargo_package: place-lockfile anchors the exclude to the crate's subdirectory" {

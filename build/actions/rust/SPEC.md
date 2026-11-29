@@ -24,6 +24,8 @@ prep → scan → checks → build → attest → verify → publish (GitHub rel
                                                         ↘ adopter's publish job (crate only: crates.io)
 ```
 
+`crate` adds a `lockfile` job between `prep` and `scan` (see "Lockfile").
+
 ## Naming
 
 `crate` and `rustbin` are the build-type tokens everywhere a token appears: `build_and_publish_crate.yml` / `build_and_publish_rustbin.yml`, `actions/prep`'s `build-type`, `crate-dist-<shortname>` / `rustbin-metadata-<shortname>`, `metadata/crate/<shortname>/`, and the policy names. Both names match the consumer policy's signer regex (`build_and_publish_[a-z]+\.yml`); `rust_bin` would not, which is why the binary type is rustbin rather than the more obvious underscored name.
@@ -41,7 +43,7 @@ The composites live together under `build/actions/rust/` (`checks/`, `crate/`, `
 - **Toolchain.** GitHub-hosted runners ship `rustup`, which installs whatever `rust-toolchain.toml` names on first use. An exact pin is recommended. The build job records the resolved toolchain version as an output, and later jobs select it with `RUSTUP_TOOLCHAIN`, which overrides the file. This is required, not a nicety: `.crate` bytes differ between Cargo versions (the tar timestamp changed between 1.92 and 1.93, the gzip stream before that).
 - **Lockfile.** Every job builds with `--locked` against one lockfile.
   - `rustbin` requires a committed `Cargo.lock`: it decides what is linked into the shipped binary.
-  - `crate` uses the committed `Cargo.lock` when there is one. Otherwise a first job generates one — with `min-publish-age` set, so resolution skips versions inside the cooldown — and hands it to `scan`, `checks`, and `build`. Each job that places it also lists it in `.git/info/exclude`: Cargo rejects an untracked, un-ignored `Cargo.lock` as a dirty tree.
+  - `crate` uses the committed `Cargo.lock` when there is one. Otherwise the `lockfile` job generates one — with a 7-day `min-publish-age`, so resolution skips versions inside the cooldown and fails, naming the crate, when no version is old enough — and hands it to `scan`, `checks`, and `build`. The cooldown is passed as `--config` flags, which outrank a checked-in `.cargo/config.toml` that would relax it. Each job that places it also lists it in `.git/info/exclude`: Cargo rejects an untracked, un-ignored `Cargo.lock` as a dirty tree when it sits inside the package directory below the repo root (a package in a subdirectory, or a workspace root package there). At the repo root, and for a workspace member whose lockfile sits outside its directory, Cargo does not reject it.
   - Wrangle checks for the lockfile itself. `--locked` does not fail when `Cargo.lock` is absent; Cargo quietly resolves a fresh one. Downstream users of a library resolve their own dependencies and ignore the library's lockfile, so for a library the lockfile only governs wrangle's own jobs: what code runs in them, and what the scan and SBOM describe. A generated lockfile gives up reviewable dependency changes and run-to-run reproducibility; it is the price of not turning away libraries that do not commit one.
 
 ### SBOM — `syft`
@@ -92,9 +94,10 @@ Same asymmetry as Go and python-uv: caches on for PR builds, off when `should-re
 | Job | Permissions | What it does |
 |---|---|---|
 | `prep` | none | guard, release gate, names (`actions/prep`) |
+| `lockfile` | `contents: read` | use the committed `Cargo.lock`, or resolve one with the cooldown and upload it; runs no dependency code |
 | `scan` | `actions: read`, `contents: read`, `security-events: write` | `actions/scan` |
 | `checks` | `contents: read` | fetch; `cargo fmt --check`; compile and run tests |
-| `build` | `contents: read` | package; fetch; verifying build; SBOM; upload dist and metadata |
+| `build` | `contents: read` | package; upload dist; fetch; verifying build; SBOM; upload metadata |
 | `attest` | `id-token: write`, `attestations: write`, `contents: read` | provenance over `dist/*.crate` |
 | `verify` | `id-token: write`, `attestations: write` | ampel, one VSA |
 | `publish` | `contents: write` | `actions/publish_release` |
@@ -117,13 +120,13 @@ Details that differ from python:
 `cargo publish` always packages again and uploads what it just built; there is no flag to upload an existing `.crate` ([rust-lang/cargo#12747](https://github.com/rust-lang/cargo/issues/12747)). Packaging is byte-deterministic, so the publish step repackages and checks the digest on both sides of the upload. A composite, `actions/publish-crate`, runs in the adopter's publish job:
 
 1. Download the `.crate` to `$RUNNER_TEMP` (never into the checkout, where it would count as an untracked file) and verify it with `actions/verify-vsa`.
-2. Check out the built commit and select the toolchain version the build job recorded. If the repo commits no `Cargo.lock`, extract the one embedded in the verified `.crate`.
+2. Check out the built commit and select the toolchain version the build job recorded. If the repo commits no `Cargo.lock`, extract the one embedded in the verified `.crate`; Cargo then adds the entries of any other workspace members, under the same cooldown.
 3. **Pre-check, before any credential exists:** `cargo package --no-verify --locked` must reproduce the verified digest.
 4. `rust-lang/crates-io-auth-action` exchanges the OIDC token for a 30-minute crates.io token, revoked in its post step.
 5. `cargo publish --no-verify --locked`.
 6. **Gate:** the `.crate` that `cargo publish` wrote to `target/package/` and the version's `cksum` in the sparse index must both equal the verified digest.
 
-Nothing in this job compiles: `--no-verify` skips the build, so no dependency code runs while the token is live. Steps 3 and 5 still read the registry index.
+Nothing in this job compiles: `--no-verify` skips the build, so no dependency code runs while the token is live. Steps 2, 3 and 5 still read the registry index.
 
 Step 6 is the binding check, and it runs after the upload. A mismatch cannot be undone — the version number is spent — so the step fails loudly and tells the owner to yank. The Trusted Publishing token is publish-only, so yanking takes the owner's own credentials. Consumers who pin the crate (below) reject the version regardless, because the published digest has no VSA. Given step 3 passed seconds earlier in the same checkout, a mismatch means Cargo itself behaved non-deterministically.
 
@@ -236,7 +239,7 @@ Both types reach Build L3 on the same terms as Go, python, and npm. No L3 sub-po
 |---|---|---|---|
 | Provenance exists | MEETS: SHA-256 subjects from attest-build-provenance | MEETS: subject-path dist/*.crate | MEETS: subject-checksums dist/checksums.txt |
 | Authentic: signer and source repo bound | MEETS: per-type workflow SAN plus source-repo extension | MEETS: build_and_publish_crate.yml matches the signer regex | MEETS: build_and_publish_rustbin.yml matches it |
-| Accuracy: tenant-computed subject digests (permitted, disclosed) | Disclosed: hash step in the build job | Disclosed: digest taken in the build job, which runs dependency code | Disclosed, narrower: checksums written in collect, which runs no adopter code |
+| Accuracy: tenant-computed subject digests (permitted, disclosed) | Disclosed: hash step in the build job | Disclosed: digest taken and `.crate` uploaded in the build job, before the step that runs dependency code | Disclosed, narrower: checksums written in collect, which runs no adopter code |
 | Unforgeable: no id-token in jobs that run adopter code | MEETS | MEETS: build is contents: read | MEETS: build cells and collect are contents: read |
 | Unforgeable: workflow-command injection blocked | MEETS: ::stop-commands:: guard in each composite | MEETS: guard in lockfile/, checks/, crate/ | To do: wire the guard into bin/ |
 | Completeness: externalParameters full, resolvedDependencies best-effort | MEETS, disclosed | MEETS, disclosed; a generated Cargo.lock is not in source, so disclose it too | Same |

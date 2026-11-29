@@ -80,7 +80,10 @@ runs:
         REF: ${{ inputs.ref }}
         DIST_DIR: ${{ runner.temp }}/wrangle-crate
         RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
-      run: "${{ github.action_path }}/publish_crate.sh prepare"
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/publish_crate.sh" prepare
 
     - name: Repackage and compare with the verified digest
       shell: bash
@@ -92,7 +95,10 @@ runs:
         REF: ${{ inputs.ref }}
         DIST_DIR: ${{ runner.temp }}/wrangle-crate
         RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
-      run: "${{ github.action_path }}/publish_crate.sh precheck"
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/publish_crate.sh" precheck
 
     - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       id: auth
@@ -111,7 +117,10 @@ runs:
         DIST_DIR: ${{ runner.temp }}/wrangle-crate
         RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
         CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-      run: "${{ github.action_path }}/publish_crate.sh publish"
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/publish_crate.sh" publish
 
     # Runs even when cargo publish fails: the upload may already have happened.
     - name: Check the published bytes
@@ -125,4 +134,7 @@ runs:
         REF: ${{ inputs.ref }}
         DIST_DIR: ${{ runner.temp }}/wrangle-crate
         RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
-      run: "${{ github.action_path }}/publish_crate.sh gate"
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/publish_crate.sh" gate

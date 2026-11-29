@@ -77,7 +77,7 @@ If the last check ever fails, the version is already on crates.io: the action sa
 ## Good to know
 
 - **Commit your `Cargo.lock`** for reviewable dependency changes. Without one, wrangle resolves a lockfile for the run, skipping versions published in the last 7 days; it is not part of your source, so the provenance does not cover it.
-- **Pin your toolchain** in `rust-toolchain.toml`. `.crate` bytes differ between Cargo versions; wrangle records the version that packaged the crate and the publish job uses the same one. Publishing needs a released (`X.Y.Z`) toolchain.
+- **Pin your toolchain** in `rust-toolchain.toml`. `.crate` bytes differ between Cargo versions; wrangle records the version that packaged the crate and the publish job uses the same one. The build fails on anything but a released (`X.Y.Z`) toolchain.
 - **Workspaces:** `path` is the workspace root (where `Cargo.lock` lives); pick one member with `package`. Each call builds one crate — chain calls in dependency order for a multi-crate release.
 - **A dirty tree fails the build.** wrangle never passes `--allow-dirty`, so a file your build generates into the source tree before packaging stops the run instead of silently changing the digest.
 - **`release-events`** (default: `non-pull-request`; the example sets `tag-only`) controls when release-time actions run and what `should-release` reports — see [`docs/SPEC.md`](../../../docs/SPEC.md) "Release-events gating".

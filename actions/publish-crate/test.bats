@@ -52,6 +52,8 @@ write_index() {
     [ "$status" -ne 0 ]
     RESOURCE_URI="pkg:cargo/x@1.0.0,sourceRepo:evil" run "$SCRIPT" validate
     [ "$status" -ne 0 ]
+    RESOURCE_URI="pkg:cargo/--offline@1.0.0" run "$SCRIPT" validate
+    [ "$status" -ne 0 ]
     run "$SCRIPT" validate
     [ "$status" -eq 0 ]
 }
@@ -143,6 +145,21 @@ write_index() {
     [[ "$output" == *"crates.io serves the verified digest"* ]]
 }
 
+@test "publish-crate: gate does not accept the pre-check's .crate when cargo publish wrote none" {
+    build_and_clone
+    cd "$CHECKOUT"
+    "$SCRIPT" precheck
+    write_index "$DIGEST"
+    # Real cargo refuses to publish this before it repackages.
+    printf 'publish = false\n' >> Cargo.toml
+    run "$SCRIPT" publish
+    [ "$status" -ne 0 ]
+    git checkout -q Cargo.toml
+    run "$SCRIPT" gate
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"cargo publish left no"* ]]
+}
+
 @test "publish-crate: gate fails loudly and says to yank when crates.io records another cksum" {
     build_and_clone
     cd "$CHECKOUT"
@@ -188,9 +205,9 @@ write_index() {
 
 @test "publish-crate: no token is requested until verify-vsa and the pre-check have run" {
     vsa="$(grep -n 'uses: \$/actions/verify-vsa' "$ACTION" | cut -d: -f1)"
-    precheck="$(grep -n 'publish_crate.sh precheck' "$ACTION" | cut -d: -f1)"
+    precheck="$(grep -n 'publish_crate.sh" precheck' "$ACTION" | cut -d: -f1)"
     auth="$(grep -n 'uses: rust-lang/crates-io-auth-action@' "$ACTION" | cut -d: -f1)"
-    publish="$(grep -n 'publish_crate.sh publish' "$ACTION" | cut -d: -f1)"
+    publish="$(grep -n 'publish_crate.sh" publish' "$ACTION" | cut -d: -f1)"
     [ "$vsa" -lt "$precheck" ]
     [ "$precheck" -lt "$auth" ]
     [ "$auth" -lt "$publish" ]
@@ -206,7 +223,7 @@ write_index() {
 @test "publish-crate: the token reaches only the cargo publish step, which does not compile" {
     run grep -c 'steps.auth.outputs.token' "$ACTION"
     [ "$output" = "1" ]
-    run grep -B12 -F 'publish_crate.sh publish' "$ACTION"
+    run grep -B14 -F 'publish_crate.sh" publish' "$ACTION"
     [[ "$output" == *'CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}'* ]]
     grep -q 'cargo publish --no-verify --locked' "$SCRIPT"
 }

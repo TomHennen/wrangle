@@ -8,7 +8,10 @@
 set -euo pipefail
 set -f
 
-MIN_PUBLISH_AGE="7 days"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/cargo_package.sh
+source "$SCRIPT_DIR/../../../../lib/cargo_package.sh"
+
 # Older Cargo ignores the min-publish-age setting without an error.
 MIN_CARGO_MINOR=100
 
@@ -39,8 +42,8 @@ main() {
         exit 1
     fi
 
-    printf 'No committed Cargo.lock; resolving one with min-publish-age "%s".\n' "$MIN_PUBLISH_AGE"
-    ( cd "$path" && CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="$MIN_PUBLISH_AGE" cargo generate-lockfile )
+    printf 'No committed Cargo.lock; resolving one with min-publish-age "%s".\n' "$WRANGLE_MIN_PUBLISH_AGE"
+    ( cd "$path" && cargo_with_cooldown generate-lockfile )
     if [[ ! -f "$path/Cargo.lock" ]]; then
         printf 'Error: Cargo wrote no Cargo.lock in %s; path must be the workspace root.\n' "$path" >&2
         exit 1

@@ -25,10 +25,9 @@ die() {
 }
 
 validate() {
-    [[ "${RESOURCE_URI:-}" =~ ^pkg:cargo/[A-Za-z0-9_-]+@[A-Za-z0-9.+-]+$ ]] \
+    [[ "${RESOURCE_URI:-}" =~ ^pkg:cargo/[A-Za-z0-9_][A-Za-z0-9_-]*@[0-9][A-Za-z0-9.+-]*$ ]] \
         || die "resource-uri must be pkg:cargo/<name>@<version>, got: ${RESOURCE_URI:-<empty>}"
-    [[ "${TOOLCHAIN:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
-        || die "toolchain must be a released Cargo version (X.Y.Z), got: ${TOOLCHAIN:-<empty>}"
+    require_release_toolchain "${TOOLCHAIN:-}" || exit 1
     [[ "${DRY_RUN:-}" == "true" || "${DRY_RUN:-}" == "false" ]] \
         || die "dry-run must be true or false, got: ${DRY_RUN:-<empty>}"
     [[ "${REF:-}" =~ ^[A-Za-z0-9._/-]+$ ]] || die "invalid ref: ${REF:-<empty>}"
@@ -95,8 +94,8 @@ prepare() {
     tar -xzf "$crate" -O "$(crate_name)-$(crate_version)/Cargo.lock" > "$lock_dir/Cargo.lock"
     place_lockfile "$INPUT_PATH" "$lock_dir/Cargo.lock"
     # The embedded lockfile covers this crate only; Cargo adds the other
-    # workspace members' entries and keeps the existing ones.
-    ( cd "$INPUT_PATH" && CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="7 days" cargo metadata --format-version 1 > /dev/null )
+    # workspace members' entries (reading the registry) and keeps the existing ones.
+    ( cd "$INPUT_PATH" && cargo_with_cooldown metadata --format-version 1 > /dev/null )
 }
 
 precheck() {
@@ -116,6 +115,12 @@ precheck() {
 
 publish() {
     require_toolchain
+    # The gate must hash what cargo publish writes, not the pre-check's copy.
+    local name target_dir
+    name="$(crate_name)"
+    IFS=$'\t' read -r _ _ target_dir < <(cargo_package_identity "$INPUT_PATH" "$name")
+    [[ -n "$target_dir" ]] || die "cannot locate the cargo target directory"
+    rm -f "$target_dir/package/$name-$(crate_version).crate"
     ( cd "$INPUT_PATH" && cargo publish --no-verify --locked --package "$(crate_name)" )
 }
 
