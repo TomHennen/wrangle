@@ -168,8 +168,13 @@ func TestChecks(t *testing.T) {
 			lock:   lock(pkg("bytesize", "2.7.0", crates)),
 			config: `{"exemptions": [{"package": "bytesize@2.6.0", "justification": "x"}]}`,
 			want:   "CLC003", apiHits: 1},
-		{name: "version or crate absent from the index is not looked up", now: "2026-08-05T00:00:00Z",
-			lock: lock(pkg("bytesize", "99.0.0", crates), pkg("no-such-crate-recorded", "1.0.0", crates))},
+		{name: "version absent from the index", now: "2026-08-05T00:00:00Z",
+			lock: lock(pkg("bytesize", "99.0.0", crates)), want: "CLC006"},
+		{name: "crate absent from the index", now: "2026-08-05T00:00:00Z",
+			lock: lock(pkg("no-such-crate-recorded", "1.0.0", crates)), want: "CLC006"},
+		{name: "absent version, exempted", now: "2026-08-05T00:00:00Z",
+			lock:   lock(pkg("bytesize", "99.0.0", crates)),
+			config: `{"exemptions": [{"package": "bytesize@99.0.0", "justification": "private fork, vendored"}]}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -302,6 +307,27 @@ func TestLookupBudget(t *testing.T) {
 		if said := strings.Contains(log.String(), "did not check the other 2"); said != (tc.notes == 1) {
 			t.Errorf("budget %d: log %q", tc.budget, log.String())
 		}
+	}
+}
+
+// A version the index lists without a publish time is noted, not flagged.
+func TestListedVersionWithoutPubtime(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			t.Errorf("unexpected API request %s", r.URL.Path)
+		}
+		w.Write([]byte(`{"name":"undated","vers":"1.0.0","yanked":false}` + "\n"))
+	}))
+	defer srv.Close()
+	root := writeTree(t, map[string]string{"Cargo.lock": lock(pkg("undated", "1.0.0", crates))})
+	var log bytes.Buffer
+	c := checker{reg: newHTTPRegistry(srv.URL, srv.URL), pol: policy{}, now: at("2026-11-28T00:00:00Z"), log: &log, maxLookups: maxAPILookups}
+	got, err := c.check(root)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("findings = %+v, err = %v", got, err)
+	}
+	if len(c.notes) != 1 || !strings.Contains(c.notes[0], "undated@1.0.0") {
+		t.Errorf("notes = %q, want one naming undated@1.0.0", c.notes)
 	}
 }
 

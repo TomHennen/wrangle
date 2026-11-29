@@ -65,6 +65,15 @@ TOML
     wrangle_assert_src_unchanged "$SRC" 1
 }
 
+@test "cargo-lock-check image: version and crate absent from the live index -> exit 1 (CLC006)" {
+    _old_lock
+    printf '\n[[package]]\nname = "serde"\nversion = "0.0.999"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' >> "$SRC/Cargo.lock"
+    printf '\n[[package]]\nname = "zz-no-such-crate-wrangle-test"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' >> "$SRC/Cargo.lock"
+    run wrangle_image_scan wrangle-cargo-lock-check:test "$SRC" "$OUT" bridge
+    [ "$status" -eq 1 ]
+    [ "$(jq -r '[.runs[].results[].ruleId] | join(",")' "$OUT/output.sarif")" = "CLC006,CLC006" ]
+}
+
 @test "cargo-lock-check image: registry unreachable -> exit 2, not a clean scan" {
     _old_lock
     run wrangle_image_scan wrangle-cargo-lock-check:test "$SRC" "$OUT" none

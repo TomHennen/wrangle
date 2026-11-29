@@ -21,6 +21,7 @@ Design rationale is in the [Rust build-type spec](../../build/actions/rust/SPEC.
 |------|-------|---------------|--------|
 | CLC001 | error | A locked package whose `source` is not crates.io and is not in `allowed-sources`. Packages with no `source` (workspace members, path dependencies) pass. | the lockfile |
 | CLC003 | warning | A locked version published in the last 30 days with an API token, when an earlier version of the crate was published through Trusted Publishing. | `pubtime` in the [sparse index](https://doc.rust-lang.org/cargo/reference/registry-index.html) for recency, `trustpub_data` in the crates.io API |
+| CLC006 | warning | A locked crates.io version, or its whole crate, is not in the sparse index: crates.io deleted it or never published it. Yanked versions stay in the index and do not fire. | the sparse index |
 | CLC004 | warning | A `Cargo.toml` exists but no `Cargo.lock` does, so nothing was checked. Located at the shallowest manifest. | the source tree |
 
 Every lockfile named `Cargo.lock` under the source tree is read, except under
@@ -43,7 +44,7 @@ package's `[[package]]` line. A tree with neither a `Cargo.lock` nor a
   `#commit` suffix. An entry allows every revision of that repository or
   registry.
 - `exemptions` — one `name@version` each, with a required `justification`. An
-  exempted version skips CLC003 and is never looked up in the API.
+  exempted version skips CLC003 and CLC006, and is never looked up in the API.
   It does not skip CLC001.
 
 An unknown key, a malformed entry, or an exemption without a justification is
@@ -90,5 +91,6 @@ version missing from the API's 25 most recent releases is a tool error
 - CLC004 is a result like any other: under `:fail` it fails the check.
 - The tool does not check how old a locked version is. That is enforced where
   versions are chosen: Dependabot's cooldown (wrangle-lint WL005 and WL007).
-- A locked version with no `pubtime` in the index (absent or removed) gets no
-  CLC003 check; stderr names it.
+- A version the index lists without a `pubtime` gets no CLC003 check. The run
+  names it on stderr and in `toolExecutionNotifications`, never as a result.
+- Rule ids CLC002 and CLC005 are retired and not reused.

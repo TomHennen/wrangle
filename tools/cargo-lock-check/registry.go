@@ -44,6 +44,7 @@ func (v publishedVersion) trusted() bool {
 
 type registry interface {
 	// pubtimes maps crate -> version -> publish time, from the sparse index.
+	// A listed version without a publish time has the zero time.
 	pubtimes(names map[string]bool) (map[string]map[string]time.Time, error)
 	// publishHistory lists a crate's most recently published versions.
 	publishHistory(name string) ([]publishedVersion, error)
@@ -144,6 +145,7 @@ func (r *httpRegistry) crateIndex(name string) (map[string]time.Time, error) {
 		if err := json.Unmarshal(line, &e); err != nil {
 			return nil, fmt.Errorf("%s: malformed index entry: %w", rawURL, err)
 		}
+		versions[e.Vers] = time.Time{}
 		if e.Pubtime != nil {
 			versions[e.Vers] = *e.Pubtime
 		}

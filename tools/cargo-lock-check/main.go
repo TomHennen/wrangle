@@ -46,6 +46,7 @@ var rules = map[string]ruleMeta{
 	"CLC001": {"error", "8.0", "Locked package comes from a source other than crates.io"},
 	"CLC003": {"warning", "5.0", "Locked version was token-published after trusted-published versions"},
 	"CLC004": {"warning", "4.0", "Cargo manifest without any Cargo.lock: nothing was checked"},
+	"CLC006": {"warning", "6.0", "Locked crates.io version is not in the crates.io index"},
 }
 
 type finding struct {
@@ -261,6 +262,7 @@ func (c *checker) check(srcDir string) ([]finding, error) {
 	// crate -> locked versions recent enough to need the publishing check.
 	recent := map[string]map[string]bool{}
 	newest := map[string]time.Time{}
+	undated := map[string]bool{}
 	for _, lp := range registryPkgs {
 		p := lp.pkg
 		id := p.Name + "@" + p.Version
@@ -270,8 +272,15 @@ func (c *checker) check(srcDir string) ([]finding, error) {
 		}
 		pub, ok := pubtimes[p.Name][p.Version]
 		if !ok {
-			fmt.Fprintf(c.log, "cargo-lock-check: %s has no publish time in the crates.io index; "+
-				"its publishing method is not checked\n", id)
+			findings = append(findings, finding{"CLC006", lp.uri, p.line, fmt.Sprintf(
+				"%s %s is locked to crates.io but is not in the crates.io index: crates.io "+
+					"deleted it (its response to malware) or never published it. Yanked versions "+
+					"stay in the index, so this is not a yank. Lock a published version, or "+
+					"exempt \"%s\" with a justification in %s.", p.Name, p.Version, id, configRelPath)})
+			continue
+		}
+		if pub.IsZero() {
+			undated[id] = true
 			continue
 		}
 		if c.now.Sub(pub) < regressionWindow {
@@ -285,6 +294,13 @@ func (c *checker) check(srcDir string) ([]finding, error) {
 		}
 	}
 
+	if len(undated) > 0 {
+		note := fmt.Sprintf("%d locked version%s listed in the crates.io index without a publish "+
+			"time; the publishing check (CLC003) did not cover: %s.",
+			len(undated), plural(len(undated)), strings.Join(sortedKeys(undated), ", "))
+		c.notes = append(c.notes, note)
+		fmt.Fprintf(c.log, "cargo-lock-check: %s\n", note)
+	}
 	fmt.Fprintf(c.log, "cargo-lock-check: %d crate%s with a version published in the last %d days\n",
 		len(recent), plural(len(recent)), int(regressionWindow/day))
 	// Over budget, the newest publishes are checked: they have had the least

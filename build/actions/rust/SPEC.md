@@ -157,15 +157,16 @@ Step 6 is the binding check, and it runs after the upload. A mismatch cannot be 
 
 ### Lockfile checks — a new first-party scan tool
 
-Two checks need the same inputs (the lockfile plus a registry lookup per entry), so they share one first-party Go adapter, `tools/cargo-lock-check/`, built like `wrangle-lint`. It reads `Cargo.lock` from the read-only source tree, has network egress, and writes SARIF.
+Three checks need the same inputs (the lockfile plus a registry lookup per entry), so they share one first-party Go adapter, `tools/cargo-lock-check/`, built like `wrangle-lint`. It reads `Cargo.lock` from the read-only source tree, has network egress, and writes SARIF.
 
 | Check | Level | Fires when | Source |
 |---|---|---|---|
 | Foreign source | error | a locked package comes from anything but crates.io and is not allowlisted | the entry's `source` field |
+| Not in the index | warning | a locked crates.io version, or its crate, is absent from the sparse index: deleted by crates.io or never published (a yanked version is still listed) | the sparse index |
 | Publishing regression | warning | a recent locked version was published with an API token although earlier versions were trusted-published | `trustpub_data` in the crates.io API, `null` for token publishes; recency from `pubtime` in the sparse index |
 
 - **Dependency age is enforced where versions are chosen, not in this tool.** For a committed `Cargo.lock` that is Dependabot's cooldown (WL005, with WL007 requiring the `cargo` entry); for a lockfile wrangle generates it is Cargo's `min-publish-age`.
-- **Overrides.** Adopters can allowlist a source, make the whole tool advisory with `cargo-lock-check:info`, or exempt one `name@version` from the publishing check with a required justification, in `.wrangle/cargo-lock-check.json`.
+- **Overrides.** Adopters can allowlist a source, make the whole tool advisory with `cargo-lock-check:info`, or exempt one `name@version` from the two warning-level checks with a required justification, in `.wrangle/cargo-lock-check.json`.
 - **"Publishing regression"** is the visible signature of a stolen token. `trustpub_data` is unsigned, so it is a warning, and it only looks at versions published in the last 30 days: the crates.io [data-access policy](https://crates.io/data-access) allows at most one API request per second, while the sparse index is unmetered.
 - **This replaces three pieces of the earlier draft:**
   - *`cargo-deny`.* Its source allowlist is a field comparison on `Cargo.lock`. Running it needs `cargo metadata` — a toolchain, a populated `CARGO_HOME`, and egress — which does not fit the adapter contract. Bans and licenses are worth having but are not supply-chain controls wrangle needs to own; adopters can run `cargo deny` themselves.
