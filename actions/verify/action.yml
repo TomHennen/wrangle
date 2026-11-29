@@ -66,10 +66,10 @@ inputs:
       signer identities are baked into the PolicySet, not passed here.
     required: false
     default: ""
-  resource-uri-template:
+  resource-uri-prefix:
     description: >
-      Optional per-subject VSA resourceUri: a URI containing one {asset} token,
-      filled with each dist file's basename (rustbin: the archive's release
+      Optional per-subject VSA resourceUri: each subject's VSA names
+      <prefix>/<the dist file's basename> (rustbin: the archive's release
       download URL). Leave empty to name one resource for every subject via
       vsa.resourceUri in context; passing both is an error.
     required: false
@@ -114,7 +114,7 @@ runs:
         POLICY: ${{ inputs.policy }}
         COLLECTOR: ${{ inputs.collector }}
         CONTEXT: ${{ inputs.context }}
-        RESOURCE_URI_TEMPLATE: ${{ inputs.resource-uri-template }}
+        RESOURCE_URI_PREFIX: ${{ inputs.resource-uri-prefix }}
         ATTESTATION: ${{ inputs.attestation }}
         FAIL: ${{ inputs.fail }}
         # The attest job's per-artifact bundles (provenance + signed metadata);

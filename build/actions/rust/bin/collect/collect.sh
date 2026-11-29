@@ -27,14 +27,24 @@ only_file() {
 # Writes the archive's single member to <out_dir>/<member> without unpacking
 # the archive onto disk.
 extract_binary() {
-    local archive="$1" out_dir="$2" members
+    local archive="$1" out_dir="$2" members listing
     members="$(tar -tzf "$archive")" || return 1
-    if [[ ! "$members" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    if [[ ! "$members" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ ]]; then
         printf 'Error: %s must hold exactly one plainly named file, found: %s\n' "${archive##*/}" "${members:-none}" >&2
+        return 1
+    fi
+    # A symlink or other special member extracts to nothing.
+    listing="$(tar -tvzf "$archive")" || return 1
+    if [[ "$listing" != -* ]]; then
+        printf 'Error: the member of %s is not a regular file\n' "${archive##*/}" >&2
         return 1
     fi
     mkdir -p "$out_dir"
     tar -xzOf "$archive" "$members" > "$out_dir/$members"
+    if [[ ! -s "$out_dir/$members" ]]; then
+        printf 'Error: the member of %s is empty\n' "${archive##*/}" >&2
+        return 1
+    fi
 }
 
 main() {
@@ -61,7 +71,7 @@ main() {
         fi
         archive="$(only_file "$cell" "-$target.tar.gz")"
         name="${archive##*/}"
-        if [[ ! "$name" =~ ^[A-Za-z0-9._-]+$ || -e "$dist_dir/$name" ]]; then
+        if [[ ! "$name" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ || -e "$dist_dir/$name" ]]; then
             printf 'Error: refusing archive name %s\n' "$name" >&2
             exit 1
         fi

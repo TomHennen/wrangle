@@ -11,7 +11,7 @@
 #
 # Env: ARTIFACT_PATH (file, or directory verified recursively), RESOURCE_URI
 # (the purl/OCI ref the VSA's resourceUri must equal — pipe the build
-# workflow's resource-uri output) or RELEASE_URL_PREFIX (each file's VSA must
+# workflow's resource-uri output) or RESOURCE_URI_PREFIX (each file's VSA must
 # name <prefix>/<file basename>), REPO (<owner>/<repo> the VSA's signing
 # cert must name as origin), VSA_DIR (directory holding the downloaded
 # per-artifact <artifact>.intoto.jsonl bundles — one per released artifact).
@@ -49,11 +49,11 @@ die_verify() {
 # policy when none matches — so the missing-VSA case is fail-closed.
 verify_one() {
     local file="$1" bundle="$2" resource_uri="${RESOURCE_URI:-}"
-    if [[ -n "${RELEASE_URL_PREFIX:-}" ]]; then
+    if [[ -n "${RESOURCE_URI_PREFIX:-}" ]]; then
         local base="${file##*/}"
         [[ "$base" =~ ^[A-Za-z0-9._-]+$ ]] \
             || die_input "file name cannot complete a release URL: $base"
-        resource_uri="$RELEASE_URL_PREFIX/$base"
+        resource_uri="$RESOURCE_URI_PREFIX/$base"
     fi
     # The policy ships outside the workspace/temp mounts, so bind its directory.
     wrangle_toolbox_exec --mount "$(dirname "$POLICY")" -- \

@@ -58,9 +58,9 @@ setup() {
     ! grep -qF 'metadata-dir: ${{ steps.names.outputs.metadata-dir }}' "$ACTION"
 }
 
-@test "verify_release: threads the per-subject resource-uri-template through to verify" {
-    run grep -F 'resource-uri-template: ${{ inputs.resource-uri-template }}' "$ACTION"
+@test "verify_release: threads the per-subject resource-uri-prefix through to verify" {
+    run grep -F 'resource-uri-prefix: ${{ inputs.resource-uri-prefix }}' "$ACTION"
     [ "$status" -eq 0 ]
-    run grep -F 'RESOURCE_URI_TEMPLATE: ${{ inputs.resource-uri-template }}' "$REPO_ROOT/actions/verify/action.yml"
+    run grep -F 'RESOURCE_URI_PREFIX: ${{ inputs.resource-uri-prefix }}' "$REPO_ROOT/actions/verify/action.yml"
     [ "$status" -eq 0 ]
 }

@@ -30,7 +30,7 @@
 # Inputs arrive as env vars: SUBJECTS (newline-separated), POLICY, COLLECTOR,
 # FAIL, CONTEXT, BUNDLE_IN (the attest-assembled bundle directory), BUNDLE_OUT,
 # GITHUB_REPOSITORY (store push target), GITHUB_TOKEN (bnd reads it to auth the
-# store push), and optional ATTESTATION, OCI_TARGET, and RESOURCE_URI_TEMPLATE.
+# store push), and optional ATTESTATION, OCI_TARGET, and RESOURCE_URI_PREFIX.
 
 set -euo pipefail
 set -f  # disable globbing — processes external input
@@ -87,29 +87,29 @@ wrangle_subject_arg() {
 }
 
 # Print the ampel context for one subject: CONTEXT as given, or — when
-# RESOURCE_URI_TEMPLATE is set — CONTEXT plus a vsa.resourceUri made by filling
-# the template's {asset} with the subject file's basename.
+# RESOURCE_URI_PREFIX is set — CONTEXT plus a vsa.resourceUri of
+# <prefix>/<the subject file's basename>.
 wrangle_subject_context() {
-    local subject="$1" template="${RESOURCE_URI_TEMPLATE:-}" asset
-    if [[ -z "$template" ]]; then
+    local subject="$1" prefix="${RESOURCE_URI_PREFIX:-}" asset
+    if [[ -z "$prefix" ]]; then
         printf '%s\n' "${CONTEXT:-}"
         return 0
     fi
     # No comma or '=': the URI lands inside ampel's comma-split context list.
-    if [[ ! "$template" =~ ^[A-Za-z0-9._:/@+-]*\{asset\}[A-Za-z0-9._:/@+-]*$ ]]; then
-        printf 'wrangle: invalid resource-uri-template "%s" — one {asset} token among [A-Za-z0-9._:/@+-]\n' "$template" >&2
+    if [[ ! "$prefix" =~ ^[A-Za-z0-9._:/@+-]*[A-Za-z0-9._:@+-]$ ]]; then
+        printf 'wrangle: invalid resource-uri-prefix "%s" — [A-Za-z0-9._:/@+-] with no trailing slash\n' "$prefix" >&2
         return 1
     fi
     if [[ ",${CONTEXT:-}" == *,vsa.resourceUri:* ]]; then
-        printf 'wrangle: pass vsa.resourceUri in context or resource-uri-template, not both\n' >&2
+        printf 'wrangle: pass vsa.resourceUri in context or resource-uri-prefix, not both\n' >&2
         return 1
     fi
     asset="${subject##*/}"
     if [[ "$subject" =~ ^[a-z0-9]+:[a-f0-9]+$ || ! "$asset" =~ ^[A-Za-z0-9._-]+$ ]]; then
-        printf 'wrangle: resource-uri-template needs a plainly named file subject, got: %s\n' "$subject" >&2
+        printf 'wrangle: resource-uri-prefix needs a plainly named file subject, got: %s\n' "$subject" >&2
         return 1
     fi
-    printf '%s%svsa.resourceUri:%s\n' "${CONTEXT:-}" "${CONTEXT:+,}" "${template/\{asset\}/$asset}"
+    printf '%s%svsa.resourceUri:%s/%s\n' "${CONTEXT:-}" "${CONTEXT:+,}" "$prefix" "$asset"
 }
 
 # Build the ampel verify arg vector (one arg per line for mapfile). $1 = subject;
@@ -308,6 +308,24 @@ wrangle_publish_release() {
     return 1
 }
 
+# Upload the checksums manifest $2 to release $1. go keeps goreleaser's
+# checksums.txt; rustbin publishes it as CHECKSUMS_ASSET_NAME so several builds
+# on one tag each keep theirs.
+wrangle_upload_checksums() {
+    local ref="$1" checksums="$2" staged
+    if [[ "${BUILD_TYPE:-}" != "rustbin" ]]; then
+        gh release upload "$ref" "$checksums" --clobber
+        return
+    fi
+    if [[ ! "${CHECKSUMS_ASSET_NAME:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+        printf 'wrangle: invalid checksums asset name: %s\n' "${CHECKSUMS_ASSET_NAME:-<empty>}" >&2
+        return 1
+    fi
+    staged="$(mktemp -d "${RUNNER_TEMP:-/tmp}/checksums.XXXXXX")/$CHECKSUMS_ASSET_NAME"
+    cp "$checksums" "$staged" || return 1
+    gh release upload "$ref" "$staged" --clobber
+}
+
 # Attach the rationalized asset set to the current tag's GitHub release, creating
 # a draft for the tag if none exists and publishing it once every asset is
 # attached. Per subject: the <artifact> dist file and its <artifact>.intoto.jsonl
@@ -358,7 +376,7 @@ wrangle_attach_release() {
     if [[ "${BUILD_TYPE:-}" == "go" || "${BUILD_TYPE:-}" == "rustbin" ]]; then
         local checksums="${DIST_DIR:-dist}/checksums.txt"
         if [[ -f "$checksums" ]]; then
-            gh release upload "$ref" "$checksums" --clobber
+            wrangle_upload_checksums "$ref" "$checksums" || return 1
         else
             printf 'wrangle: %s checksums.txt (%s) not found\n' "$BUILD_TYPE" "$checksums" >&2
             return 1
@@ -423,7 +441,7 @@ wrangle_attach_unattested() {
     local -a WRANGLE_RESOLVED=()
     if [[ -f "$checksums" ]]; then
         wrangle_resolve_checksums "$checksums" || return 1
-        WRANGLE_RESOLVED+=("$checksums")
+        [[ "${BUILD_TYPE:-}" == "rustbin" ]] || WRANGLE_RESOLVED+=("$checksums")
     else
         wrangle_resolve_glob "$dist_dir/"'*' || return 1
     fi
@@ -439,6 +457,9 @@ wrangle_attach_unattested() {
         fi
         gh release upload "$ref" "$dist" --clobber || return 1
     done
+    if [[ "${BUILD_TYPE:-}" == "rustbin" && -f "$checksums" ]]; then
+        wrangle_upload_checksums "$ref" "$checksums" || return 1
+    fi
     wrangle_attach_metadata_zip "$ref" || return 1
     wrangle_publish_release "$ref"
 }

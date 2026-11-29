@@ -279,6 +279,24 @@ job_block() {
     [ ! -s "$GITHUB_OUTPUT" ]
 }
 
+@test "rustbin.targets: two calls on one path that differ in package or bin get distinct artifact names" {
+    "$RUST_DIR/bin/targets.sh" names ws "" one
+    "$RUST_DIR/bin/targets.sh" cell ws "" one x86_64-unknown-linux-gnu
+    grep -qx 'dist=rustbin-dist-ws-one' "$GITHUB_OUTPUT"
+    grep -qx 'metadata=rustbin-metadata-ws-one' "$GITHUB_OUTPUT"
+    grep -qx 'checksums=rustbin-checksums-ws-one.txt' "$GITHUB_OUTPUT"
+    grep -qx 'cell-artifact=internal-rustbin-cell-ws-one-x86_64-unknown-linux-gnu' "$GITHUB_OUTPUT"
+    : > "$GITHUB_OUTPUT"
+    "$RUST_DIR/bin/targets.sh" names ws member two
+    grep -qx 'dist=rustbin-dist-ws-member-two' "$GITHUB_OUTPUT"
+    : > "$GITHUB_OUTPUT"
+    "$RUST_DIR/bin/targets.sh" names . "" ""
+    grep -qx 'dist=rustbin-dist' "$GITHUB_OUTPUT"
+    grep -qx 'checksums=rustbin-checksums.txt' "$GITHUB_OUTPUT"
+    run "$RUST_DIR/bin/targets.sh" names ws "" "a/b"
+    [ "$status" -ne 0 ]
+}
+
 # --- bin/: build_bin.sh ---
 
 @test "rustbin.build: a missing Cargo.lock fails before cargo fetches or builds anything" {
@@ -383,6 +401,29 @@ stage_cell() {
     [[ "$output" == *"expected exactly one"* ]]
 }
 
+@test "rustbin.collect: an archive whose member is a symlink fails the release" {
+    cell="$RUNNER_TEMP/cells/internal-rustbin-cell-x86_64-unknown-linux-gnu"
+    mkdir -p "$cell" "$BATS_TEST_TMPDIR/stage"
+    ln -s /etc/hostname "$BATS_TEST_TMPDIR/stage/app"
+    tar -czf "$cell/app-1.2.3-x86_64-unknown-linux-gnu.tar.gz" -C "$BATS_TEST_TMPDIR/stage" app
+    cd "$BATS_TEST_TMPDIR"
+    run "$RUST_DIR/bin/collect/collect.sh" "$RUNNER_TEMP/cells" "x86_64-unknown-linux-gnu" "" dist "$RUNNER_TEMP/bins"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"not a regular file"* ]]
+    [ ! -e dist/checksums.txt ]
+}
+
+@test "rustbin.collect: an archive name starting with a dash is refused by name" {
+    stage_cell x86_64-unknown-linux-gnu app
+    cell="$RUNNER_TEMP/cells/internal-rustbin-cell-x86_64-unknown-linux-gnu"
+    mv "$cell/app-1.2.3-x86_64-unknown-linux-gnu.tar.gz" "$cell/-c-x86_64-unknown-linux-gnu.tar.gz"
+    cd "$BATS_TEST_TMPDIR"
+    run "$RUST_DIR/bin/collect/collect.sh" "$RUNNER_TEMP/cells" "x86_64-unknown-linux-gnu" "" dist "$RUNNER_TEMP/bins"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"refusing archive name -c-"* ]]
+    [ ! -e dist/checksums.txt ]
+}
+
 # --- structure: bin composites and build_and_publish_rustbin.yml ---
 
 @test "rustbin: the steps that run cargo or read build-cell output are wrapped in stop_commands_guard.sh" {
@@ -434,9 +475,20 @@ stage_cell() {
     run job_block attest "$RUSTBIN_WORKFLOW"
     [[ "$output" == *"subject-checksums: dist/checksums.txt"* ]]
     run job_block verify "$RUSTBIN_WORKFLOW"
-    [[ "$output" == *'resource-uri-template: ${{ needs.prep.outputs.release-url-prefix }}/{asset}'* ]]
+    [[ "$output" == *'resource-uri-prefix: ${{ needs.prep.outputs.resource-uri-prefix }}'* ]]
     [[ "$output" != *"vsa.resourceUri"* ]]
-    grep -q -F 'release-url-prefix: https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}' "$RUSTBIN_WORKFLOW"
+}
+
+@test "rustbin workflow: only a tag ref is attested or given a release URL" {
+    run job_block prep "$RUSTBIN_WORKFLOW"
+    [[ "$output" == *"should-attest: \${{ steps.prep.outputs.should-attest == 'true' && github.ref_type == 'tag' }}"* ]]
+    [[ "$output" == *"resource-uri-prefix: \${{ github.ref_type == 'tag' && format('https://github.com/{0}/releases/download/{1}', github.repository, github.ref_name) || '' }}"* ]]
+    # No other route to a release URL or to the attest/verify jobs.
+    [ "$(grep -c 'releases/download' "$RUSTBIN_WORKFLOW")" = "1" ]
+    for job in attest verify; do
+        run job_block "$job" "$RUSTBIN_WORKFLOW"
+        [[ "$output" == *"needs.prep.outputs.should-attest == 'true'"* ]]
+    done
 }
 
 @test "rustbin example: grants the permissions the reusable workflow's jobs declare" {

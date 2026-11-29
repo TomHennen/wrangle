@@ -32,8 +32,8 @@ inputs:
     description: "Per-verify context for the policy's CEL (ampel KEY:VALUE, comma-separated)."
     required: false
     default: ""
-  resource-uri-template:
-    description: "Per-subject VSA resourceUri: a URI with one {asset} token, filled with each dist file's basename (rustbin). Empty for the types that name one resource via vsa.resourceUri in context."
+  resource-uri-prefix:
+    description: "Per-subject VSA resourceUri: each dist file's VSA names <prefix>/<its basename> (rustbin). Empty for the types that name one resource via vsa.resourceUri in context."
     required: false
     default: ""
   dist-files:
@@ -94,6 +94,6 @@ runs:
         bundle-out: ${{ steps.names.outputs.metadata-dir }}
         artifact-name: ${{ steps.names.outputs.metadata }}
         context: ${{ inputs.context }}
-        resource-uri-template: ${{ inputs.resource-uri-template }}
+        resource-uri-prefix: ${{ inputs.resource-uri-prefix }}
         oci-target: ${{ inputs.oci-target }}
         fail: "true"

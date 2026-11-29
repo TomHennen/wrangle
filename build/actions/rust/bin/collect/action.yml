@@ -13,10 +13,6 @@ inputs:
     description: "The build's path-derived shortname (empty at the repo root)."
     required: false
     default: ""
-  sbom-tool:
-    description: "Wrangle's default SBOM tool, or one you define yourself in `.wrangle/tools.json`."
-    required: false
-    default: "sbom"
 
 outputs:
   dist-files:
@@ -56,6 +52,7 @@ runs:
         "${{ github.action_path }}/../../../../../lib/stop_commands_guard.sh" run \
           "${{ github.action_path }}/collect.sh" "$CELLS_DIR" "$TARGETS" "$SHORTNAME" dist "$BINS_DIR"
 
+    # The curated tool only: this job has no checkout to read an adopter's tool from.
     - name: Generate SBOM
       shell: bash
       env:
@@ -63,10 +60,9 @@ runs:
         METADATA_DIR: ${{ steps.names.outputs.metadata-dir }}
         GH_TOKEN: ${{ github.token }}
         WRANGLE_ROOT: ${{ github.action_path }}/../../../../..
-        SBOM_TOOL: ${{ inputs.sbom-tool }}
       run: |
         set -euo pipefail
-        "$WRANGLE_ROOT/lib/generate_sbom.sh" "$BINS_DIR" "$METADATA_DIR" "$SBOM_TOOL"
+        "$WRANGLE_ROOT/lib/generate_sbom.sh" "$BINS_DIR" "$METADATA_DIR" sbom
 
     - name: Generate summary
       shell: bash

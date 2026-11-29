@@ -35,7 +35,7 @@ If any file lacks a VSA, the signature or identity doesn't check out, or the ver
 |-------|---------|---------|
 | `path` | (required) | A file, or a directory — every file under it (recursive) is verified. |
 | `resource-uri` | (one of the two) | The resource the VSA must name (its `resourceUri`) — pipe the build workflow's `resource-uri` output. |
-| `release-url-prefix` | (one of the two) | For build types whose VSAs name a download URL (`rustbin`): each file's VSA must name `<prefix>/<file name>` — pipe the build workflow's `release-url-prefix` output. |
+| `resource-uri-prefix` | (one of the two) | For build types whose VSAs name a download URL (`rustbin`): each file's VSA must name `<prefix>/<file name>` — pipe the build workflow's `resource-uri-prefix` output. |
 | `repo` | `${{ github.repository }}` | Origin repository the VSA's signer must have been running in. |
 
 No extra permissions are needed: the action reads the VSAs from this run's workflow artifacts (where wrangle's verify job uploaded them, one per dist file, named `<artifact-basename>.intoto.jsonl`).

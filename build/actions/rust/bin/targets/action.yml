@@ -2,12 +2,25 @@ name: Wrangle Rust Binary Targets
 description: |
   Validate the requested target triples and emit the build matrix: one
   `{target, runner}` cell per target, each on the GitHub-hosted runner that
-  builds it natively. Reads its input only; needs no checkout or permission.
+  builds it natively. Also names the call's artifacts from its path, package,
+  and bin inputs. Reads its inputs only; needs no checkout or permission.
 
 inputs:
   targets:
     description: "Space-separated target triples (see ../targets.sh for the supported set)."
     required: true
+  path:
+    description: "The call's path input."
+    required: false
+    default: "."
+  package:
+    description: "The call's package input."
+    required: false
+    default: ""
+  bin:
+    description: "The call's bin input."
+    required: false
+    default: ""
 
 outputs:
   matrix:
@@ -16,6 +29,24 @@ outputs:
   targets:
     description: "The validated targets, space-separated"
     value: ${{ steps.matrix.outputs.targets }}
+  shortname:
+    description: "The shortname namespacing this call's artifacts: path, package, and bin."
+    value: ${{ steps.matrix.outputs.shortname }}
+  dist:
+    description: "Name of the dist/ product artifact."
+    value: ${{ steps.matrix.outputs.dist }}
+  scan:
+    description: "Name of the source-scan output transient."
+    value: ${{ steps.matrix.outputs.scan }}
+  checksums:
+    description: "Name of the checksums manifest on the release."
+    value: ${{ steps.matrix.outputs.checksums }}
+  metadata:
+    description: "Name of the unified metadata artifact."
+    value: ${{ steps.matrix.outputs.metadata }}
+  metadata-pre:
+    description: "Name of the pre-verify metadata transient."
+    value: ${{ steps.matrix.outputs.metadata-pre }}
 
 runs:
   using: "composite"
@@ -24,7 +55,12 @@ runs:
       shell: bash
       env:
         TARGETS: ${{ inputs.targets }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        INPUT_BIN: ${{ inputs.bin }}
       run: |
         set -euo pipefail
         "${{ github.action_path }}/../../../../../lib/stop_commands_guard.sh" run \
           "${{ github.action_path }}/../targets.sh" matrix "$TARGETS"
+        "${{ github.action_path }}/../../../../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/../targets.sh" names "$INPUT_PATH" "$INPUT_PACKAGE" "$INPUT_BIN"

@@ -120,7 +120,7 @@ jobs:
 
 You get:
 
-- **One archive per target** — `<bin>-<version>-<target>.tar.gz`, holding the binary — plus a `checksums.txt` covering the set.
+- **One archive per target** — `<bin>-<version>-<target>.tar.gz`, holding the binary — plus a `rustbin-checksums[-<name>].txt` covering the set (`sha256sum -c` it next to the downloaded archives).
 - **A signed VSA per archive that names its download URL**, next to it on the release as `<archive>.intoto.jsonl`. The release holds exactly the archives wrangle attested.
 - **Self-describing binaries.** Each is built with [`cargo auditable`](https://github.com/rust-secure-code/cargo-auditable), so `cargo audit bin`, Trivy, Grype, and OSV-Scanner can read the crates linked into the file your users run. The SBOM is generated from those same binaries.
 - **Tests, source scan, and SLSA Build L3 provenance**, as for crates.
@@ -129,8 +129,10 @@ Good to know:
 
 - **Commit your `Cargo.lock`.** It decides what is linked into the binary you ship, so the build fails without one.
 - **Targets** are Linux (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) and macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`), each built natively — no cross-compilation. Windows is not supported yet.
-- **One binary per call.** Set `bin` when the package has several, and `package` to pick a workspace member.
+- **One binary per call.** Set `bin` when the package has several, and `package` to pick a workspace member. Call the workflow once per binary; each call's checksums and metadata assets carry its `path`, `package`, and `bin`, so they sit side by side on the release.
+- **Only tag pushes are attested and released.** A VSA names the archive's download URL, which only a tag has; other events build, test, and scan.
 - **The tag names the release;** the version in the archive name comes from `Cargo.toml`.
+- **The SBOM tool is wrangle's own** — there is no `sbom-tool` input for this build type.
 - **Workflow inputs and outputs** are documented in [`build_and_publish_rustbin.yml`](../../../.github/workflows/build_and_publish_rustbin.yml) itself.
 
 Your users verify an archive against the URL they downloaded it from ([ampel](https://github.com/carabiner-dev/ampel) ≥ v1.3.0):
@@ -145,7 +147,7 @@ ampel verify --subject <archive> \
   --context sourceRepo:https://github.com/<your-org>/<your-repo>
 ```
 
-A later job in the same workflow run can use [`actions/verify-vsa`](../../../actions/verify-vsa/README.md) with `release-url-prefix: ${{ needs.build.outputs.release-url-prefix }}` instead.
+A later job in the same workflow run can use [`actions/verify-vsa`](../../../actions/verify-vsa/README.md) with `resource-uri-prefix: ${{ needs.build.outputs.resource-uri-prefix }}` instead.
 
 ## Further reading
 

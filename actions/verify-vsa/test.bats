@@ -71,14 +71,14 @@ make_bundle() {
     [[ "$output" == *"RESOURCE_URI is required"* ]]
 }
 
-# --- release-url-prefix: one resourceUri per file ---
+# --- resource-uri-prefix: one resourceUri per file ---
 
 @test "behavior: a release URL prefix is completed with each file's own name" {
     mkdir "$TMP/dist"
     touch "$TMP/dist/rg-1.0.0-x86_64-unknown-linux-gnu.tar.gz" "$TMP/dist/rg-1.0.0-aarch64-apple-darwin.tar.gz"
     make_bundle
     ARTIFACT_PATH="$TMP/dist" REPO="owner/repo" VSA_DIR="$VSAS" \
-        RELEASE_URL_PREFIX="https://github.com/owner/repo/releases/download/v1.0.0" run "$SCRIPT"
+        RESOURCE_URI_PREFIX="https://github.com/owner/repo/releases/download/v1.0.0" run "$SCRIPT"
     [[ "$status" -eq 0 ]]
     [[ "$(wc -l < "$AMPEL_LOG")" -eq 2 ]]
     grep -- "--subject $TMP/dist/rg-1.0.0-x86_64-unknown-linux-gnu.tar.gz " "$AMPEL_LOG" \
@@ -91,7 +91,7 @@ make_bundle() {
     touch "$TMP/a.tgz"
     make_bundle
     ARTIFACT_PATH="$TMP/a.tgz" REPO="owner/repo" VSA_DIR="$VSAS" RESOURCE_URI="pkg:npm/a@1" \
-        RELEASE_URL_PREFIX="https://github.com/owner/repo/releases/download/v1" run "$SCRIPT"
+        RESOURCE_URI_PREFIX="https://github.com/owner/repo/releases/download/v1" run "$SCRIPT"
     [[ "$status" -eq 2 ]]
     [[ "$output" == *"not both"* ]]
     [[ ! -f "$AMPEL_LOG" ]]
@@ -104,9 +104,9 @@ make_bundle() {
         "https://github.com/o/r/releases/download/v1,sourceRepo:https://github.com/attacker/evil" \
         "https://github.com/o/r/releases/download/v1/" \
         "http://github.com/o/r/releases/download/v1"; do
-        ARTIFACT_PATH="$TMP/a.tgz" REPO="owner/repo" VSA_DIR="$VSAS" RELEASE_URL_PREFIX="$prefix" run "$SCRIPT"
+        ARTIFACT_PATH="$TMP/a.tgz" REPO="owner/repo" VSA_DIR="$VSAS" RESOURCE_URI_PREFIX="$prefix" run "$SCRIPT"
         [[ "$status" -eq 2 ]]
-        [[ "$output" == *"RELEASE_URL_PREFIX must be"* ]]
+        [[ "$output" == *"RESOURCE_URI_PREFIX must be"* ]]
     done
     [[ ! -f "$AMPEL_LOG" ]]
 }
@@ -115,7 +115,7 @@ make_bundle() {
     touch "$TMP/b file.tar.gz"
     make_bundle
     ARTIFACT_PATH="$TMP/b file.tar.gz" REPO="owner/repo" VSA_DIR="$VSAS" \
-        RELEASE_URL_PREFIX="https://github.com/owner/repo/releases/download/v1" run "$SCRIPT"
+        RESOURCE_URI_PREFIX="https://github.com/owner/repo/releases/download/v1" run "$SCRIPT"
     [[ "$status" -eq 2 ]]
     [[ "$output" == *"cannot complete a release URL"* ]]
     [[ ! -f "$AMPEL_LOG" ]]
@@ -300,9 +300,9 @@ EOF
     #   - rustbin (file delivery, one URI per archive): export the release URL
     #     prefix this action completes per file; verify_release fills the same
     #     prefix per archive.
-    grep -q 'value: ${{ jobs.prep.outputs.release-url-prefix }}' "$WF_DIR/build_and_publish_rustbin.yml"
-    grep -q 'resource-uri-template: ${{ needs.prep.outputs.release-url-prefix }}/{asset}' "$WF_DIR/build_and_publish_rustbin.yml"
-    grep -q 'RELEASE_URL_PREFIX: ${{ inputs.release-url-prefix }}' "$ACTION"
+    grep -q 'value: ${{ jobs.prep.outputs.resource-uri-prefix }}' "$WF_DIR/build_and_publish_rustbin.yml"
+    grep -q 'resource-uri-prefix: ${{ needs.prep.outputs.resource-uri-prefix }}$' "$WF_DIR/build_and_publish_rustbin.yml"
+    grep -q 'RESOURCE_URI_PREFIX: ${{ inputs.resource-uri-prefix }}' "$ACTION"
     grep -q 'vsa.resourceUri:pkg:golang/' "$WF_DIR/build_and_publish_go.yml"
     grep -q 'vsa.resourceUri:${{ needs.build.outputs.imagename }}@${{ needs.build.outputs.digest }}' "$WF_DIR/build_and_publish_container.yml"
 }

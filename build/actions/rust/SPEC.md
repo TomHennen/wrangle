@@ -157,7 +157,10 @@ Step 6 is the binding check, and it runs after the upload. A mismatch cannot be 
 - **One binary per invocation.** `bin` picks one when the package has several; `package` picks a workspace member. An archive holds that one file and nothing else.
 - **Archives** are `<bin>-<version>-<target>.tar.gz`. The version is the package's, from `cargo metadata`; one carrying `+build` metadata is rejected, because `+` does not survive a release-asset name.
 - **The cell artifact is named before the build runs.** `collect` reads each target's cell by the exact name `prep`'s target list implies and takes exactly one archive from it, so a cell cannot supply another target's archive, and a missing cell fails the release rather than shrinking it.
-- **`checksums.txt` is per release.** Two `rustbin` calls on one tag, or a `rustbin` and a Go call, each upload their own and the later one replaces the earlier. The archives and their bundles are unaffected.
+- **Names carry the path, package, and bin inputs.** The shortname joins the three, so two calls on one workspace that differ in `package` or `bin` have distinct workflow artifacts, metadata zips, and checksums manifests, in one run or on one tag.
+- **The checksums manifest is published as `rustbin-checksums[-<shortname>].txt`.** `dist/checksums.txt` stays the attest input; the release asset takes the per-build name, built like the metadata zip's, so several builds on one tag each keep theirs. Go's `checksums.txt` is unchanged (#916).
+- **Only a tag is attested.** A VSA names its archive's release download URL, and only a tag has one. On any other ref the archives are built, tested, and scanned but get no provenance or VSA, whatever `release-events` says: a branch sharing a tag's name must never hold a VSA naming the tag's URL.
+- **The SBOM tool is not configurable.** `collect` has no checkout, so it cannot read an adopter-defined tool from `.wrangle/tools.json`; it always runs the curated one.
 - **`cargo-auditable`** is installed from its release assets (prebuilt for Linux and macOS) by `tools/cargo-auditable/install.sh`, through `lib/download_verify.sh` with a hardcoded checksum per runner platform, never `cargo install` (which would compile its dependencies from source in the build job). The binary reports no version of its own, so the installer records the checksum it installed beside it to stay idempotent.
 - **`cargo install` users** rebuild from source and never see these VSAs. `cargo-binstall` verifies opt-in minisign signatures only, not Sigstore or GitHub attestations, so release-binary consumers verify with `actions/verify-vsa` or `ampel`.
 - macOS codesigning and notarization are build-type-agnostic (#240).
@@ -303,7 +306,7 @@ What none of them do, and wrangle adds: a check that the published bytes are the
 - **Layout:** `build/actions/rust/{SPEC.md, README.md, test.bats}` plus `checks/`, `crate/`, and `bin/` (with `bin/targets/` and `bin/collect/`) composites with their helper scripts; `actions/publish-crate/` (adopter-invoked, beside `actions/verify-vsa`); `tools/cargo-auditable/` (installer); `tools/cargo-lock-check/`.
 - **Workflows and examples:** `.github/workflows/build_and_publish_{crate,rustbin}.yml`; `gh_workflow_examples/build_{crate,rustbin}.yml`.
 - **Policies:** add `crate` and `rustbin` to `ECOS` in `tools/gen_policies/gen.sh` for the default and strict tiers; hand-write `wrangle-provenance-{crate,rustbin}-v1.hjson`, as for the other types.
-- **Shared changes:** `actions/prep` accepts the two new build types; `tools/catalog.json` gains `cargo-lock-check`; the consumer policy and `actions/verify-vsa` gain the optional levels requirement; `actions/verify_release` takes a per-subject resourceUri (a template filled with each asset's basename) and `actions/verify-vsa` a release-URL prefix it completes per file, alongside today's single value.
+- **Shared changes:** `actions/prep` accepts the two new build types; `tools/catalog.json` gains `cargo-lock-check`; the consumer policy and `actions/verify-vsa` gain the optional levels requirement; `actions/verify`, `actions/verify_release`, and `actions/verify-vsa` each take a `resource-uri-prefix`, completed per file as `<prefix>/<basename>`, alongside today's single value.
 - **wrangle-test fixtures:**
   - `crate/` — a library whose `build.rs` runs during the verifying build;
   - `rustbin/` — one binary, two targets;
@@ -353,7 +356,7 @@ macOS profile:
 ## Open questions
 
 - **System prerequisites.** The breakage sample ran with `protoc`, `cmake`, `libclang`, and OpenSSL headers preinstalled, so it does not measure how often adopters need a setup step.
-- **Windows targets.** Not supported. `cargo auditable build` works on `windows-2025`, but wrangle's shared shell helpers do not: the first to run, `lib/download_verify.sh`, rejects a correct download because `sha256sum` prefixes the digest with a backslash when the path holds one, as `RUNNER_TEMP` does there. Supporting Windows means making the shared helpers path-safe under Git Bash first.
+- **Windows targets (#915).** Not supported. `cargo auditable build` works on `windows-2025`, but the first helper to run, `lib/download_verify.sh`, rejects a correct download: `sha256sum` prefixes the digest with a backslash when the path holds one, as `RUNNER_TEMP` does there. That is a small fix (hash from stdin). It is deferred because `.zip` and `.exe` handling and every other helper are untested under Git Bash.
 - **`requiredLevels` in CEL.** Unproven until a policy test exists.
 - **crates.io API rate policy.** The one-request-per-second figure comes from a summary of [crates.io/data-access](https://crates.io/data-access), not the page itself; confirm before sizing the publishing-regression check.
 - **Sandbox on self-hosted runners.** The wrapper assumes passwordless `sudo`. Without it the job fails closed and the adopter must opt out.

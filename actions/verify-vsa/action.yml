@@ -20,16 +20,16 @@ inputs:
     description: >
       The resource the VSA must name (its resourceUri — a purl or OCI ref).
       Pipe the build workflow's resource-uri output. Pass this or
-      release-url-prefix, not both.
+      resource-uri-prefix, not both.
     required: false
     default: ""
-  release-url-prefix:
+  resource-uri-prefix:
     description: >
-      For artifacts whose VSA names their own download URL (rustbin): the
-      release's download URL without the file name,
-      https://github.com/<owner>/<repo>/releases/download/<tag>. Each file's
-      VSA must name <prefix>/<file name>. Pipe the build workflow's
-      release-url-prefix output.
+      For artifacts whose VSA names their own download URL (rustbin): each
+      file's VSA must name <prefix>/<file name>. The prefix is the release's
+      download URL without the file name,
+      https://github.com/<owner>/<repo>/releases/download/<tag>. Pipe the build workflow's
+      resource-uri-prefix output.
     required: false
     default: ""
   repo:
@@ -54,7 +54,7 @@ runs:
       env:
         ARTIFACT_PATH: ${{ inputs.path }}
         RESOURCE_URI: ${{ inputs.resource-uri }}
-        RELEASE_URL_PREFIX: ${{ inputs.release-url-prefix }}
+        RESOURCE_URI_PREFIX: ${{ inputs.resource-uri-prefix }}
         REPO: ${{ inputs.repo }}
       run: "${{ github.action_path }}/validate_inputs.sh"
 
@@ -75,7 +75,7 @@ runs:
       env:
         ARTIFACT_PATH: ${{ inputs.path }}
         RESOURCE_URI: ${{ inputs.resource-uri }}
-        RELEASE_URL_PREFIX: ${{ inputs.release-url-prefix }}
+        RESOURCE_URI_PREFIX: ${{ inputs.resource-uri-prefix }}
         REPO: ${{ inputs.repo }}
         VSA_DIR: ${{ runner.temp }}/wrangle-vsas
         # gh reads this for the attest-toolbox image VSA gate.

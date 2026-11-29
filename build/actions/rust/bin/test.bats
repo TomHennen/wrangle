@@ -22,7 +22,7 @@ setup() {
     need_cargo
     command -v curl >/dev/null 2>&1 || skip_or_fail "curl not on PATH"
     host="$(rustc -vV | sed -n 's/^host: //p')"
-    "$BIN_DIR/targets.sh" cell . "$host" || skip_or_fail "host target $host is not a rustbin target"
+    "$BIN_DIR/targets.sh" cell . "" "" "$host" || skip_or_fail "host target $host is not a rustbin target"
 
     run "$REPO_ROOT/tools/cargo-auditable/install.sh"
     [ "$status" -eq 0 ]
