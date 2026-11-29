@@ -104,7 +104,7 @@ on:
         description: "The package version in the archive names"
         value: ${{ jobs.build.outputs.version }}
       resource-uri-prefix:
-        description: "The tag's release download URL without a file name; each archive's VSA resourceUri is this plus /<archive>. Empty unless the run is a tag push. Pipe into actions/verify-vsa's resource-uri-prefix input."
+        description: "The tag's release download URL without a file name; each archive's VSA resourceUri is this plus /<archive>. Empty when the run is not a tag push, where nothing is attested. Pipe into actions/verify-vsa's resource-uri-prefix input."
         value: ${{ jobs.prep.outputs.resource-uri-prefix }}
       dist-artifact-name:
         description: "Name of the uploaded dist/ artifact (the archives + checksums.txt)"
@@ -118,7 +118,9 @@ on:
       should-release:
         description: |
           "true" if the current event matches release-events; "false"
-          otherwise. Wrangle gates the attest and verify jobs on this internally.
+          otherwise. Archives are attested and released only when this is
+          "true" and the run is a tag push, so gate a verify-vsa job on a
+          non-empty resource-uri-prefix as well.
         value: ${{ jobs.prep.outputs.should-release }}
 
 jobs:

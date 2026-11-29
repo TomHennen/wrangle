@@ -147,7 +147,11 @@ ampel verify --subject <archive> \
   --context sourceRepo:https://github.com/<your-org>/<your-repo>
 ```
 
-A later job in the same workflow run can use [`actions/verify-vsa`](../../../actions/verify-vsa/README.md) with `resource-uri-prefix: ${{ needs.build.outputs.resource-uri-prefix }}` instead.
+A later job in the same workflow run can use [`actions/verify-vsa`](../../../actions/verify-vsa/README.md) with `resource-uri-prefix: ${{ needs.build.outputs.resource-uri-prefix }}` instead. Gate that job on both outputs, since only a tag push is attested:
+
+```yaml
+if: ${{ needs.build.outputs.should-release == 'true' && needs.build.outputs.resource-uri-prefix != '' }}
+```
 
 ## Further reading
 
