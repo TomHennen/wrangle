@@ -19,26 +19,11 @@ target_runner() {
         aarch64-unknown-linux-gnu) printf 'ubuntu-22.04-arm\n' ;;
         aarch64-apple-darwin)      printf 'macos-15\n' ;;
         x86_64-apple-darwin)       printf 'macos-15-intel\n' ;;
-        x86_64-pc-windows-msvc)    printf 'windows-2025\n' ;;
         *)
             printf 'Error: unsupported target: %s\n' "$1" >&2
             printf 'Supported: x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin\n' >&2
             return 1
             ;;
-    esac
-}
-
-target_archive_ext() {
-    case "$1" in
-        *-windows-*) printf 'zip\n' ;;
-        *)           printf 'tar.gz\n' ;;
-    esac
-}
-
-target_exe_suffix() {
-    case "$1" in
-        *-windows-*) printf '.exe\n' ;;
-        *)           printf '\n' ;;
     esac
 }
 

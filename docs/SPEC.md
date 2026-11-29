@@ -77,6 +77,7 @@ The `build/actions/` directory is the extensibility point for different project 
 | npm | `build/actions/npm/` | Build, generate SBOM, publish to npm registry | Future |
 | Go | `build/actions/go/` | Goreleaser-driven binary build, gofmt/vet/test/govulncheck, SBOM, publish to GitHub Releases (wrangle owns publish — no caller-bound OIDC constraint) | v0.2 |
 | Rust crate | `build/actions/rust/` | Package the `.crate`, fmt/test in a separate job, verifying build, SBOM; the caller publishes to crates.io via `actions/publish-crate` (Trusted Publishing binds the caller's workflow) | Unreleased |
+| Rust binary | `build/actions/rust/` | One `cargo auditable` build per target on its native runner, fmt/test in a separate job, a collect job that merges the archives and writes `checksums.txt`, SBOM, publish to GitHub Releases (wrangle owns publish) | Unreleased |
 | Generic | `build/actions/generic/` | Run user-defined build command, generate SBOM | Future |
 
 Each build type follows the same pattern:

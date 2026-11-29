@@ -28,21 +28,13 @@ only_file() {
 # the archive onto disk.
 extract_binary() {
     local archive="$1" out_dir="$2" members
-    if [[ "$archive" == *.zip ]]; then
-        members="$(unzip -Z1 "$archive")" || return 1
-    else
-        members="$(tar -tzf "$archive")" || return 1
-    fi
+    members="$(tar -tzf "$archive")" || return 1
     if [[ ! "$members" =~ ^[A-Za-z0-9._-]+$ ]]; then
         printf 'Error: %s must hold exactly one plainly named file, found: %s\n' "${archive##*/}" "${members:-none}" >&2
         return 1
     fi
     mkdir -p "$out_dir"
-    if [[ "$archive" == *.zip ]]; then
-        unzip -p "$archive" "$members" > "$out_dir/$members"
-    else
-        tar -xzOf "$archive" "$members" > "$out_dir/$members"
-    fi
+    tar -xzOf "$archive" "$members" > "$out_dir/$members"
 }
 
 main() {
@@ -67,7 +59,7 @@ main() {
             printf 'Error: no build cell for %s at %s\n' "$target" "$cell" >&2
             exit 1
         fi
-        archive="$(only_file "$cell" "-$target.$(target_archive_ext "$target")")"
+        archive="$(only_file "$cell" "-$target.tar.gz")"
         name="${archive##*/}"
         if [[ ! "$name" =~ ^[A-Za-z0-9._-]+$ || -e "$dist_dir/$name" ]]; then
             printf 'Error: refusing archive name %s\n' "$name" >&2

@@ -47,9 +47,6 @@ setup() {
     run "$BIN_DIR/collect/collect.sh" "$RUNNER_TEMP/cells" "$host" "" dist "$RUNNER_TEMP/bins"
     [ "$status" -eq 0 ]
     ( cd dist && sha256sum -c checksums.txt )
-    # The dependency list cargo-auditable embeds names the crate itself.
-    run cmp "$RUNNER_TEMP/bins/$host/wr-fixture" "$cell/bin/wr-fixture"
-    [ "$status" -eq 0 ]
     run objdump -h "$RUNNER_TEMP/bins/$host/wr-fixture"
     [[ "$output" == *".dep-v0"* ]]
 }

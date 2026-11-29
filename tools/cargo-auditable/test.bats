@@ -15,7 +15,7 @@ setup() {
         read -r os arch <<<"$platform"
         run host_asset "$os" "$arch"
         [ "$status" -eq 0 ]
-        [[ "$output" =~ ^[a-z0-9_-]+\ tar\.xz\ [a-f0-9]{64}$ ]]
+        [[ "$output" =~ ^[a-z0-9_-]+\ [a-f0-9]{64}$ ]]
     done
 }
 

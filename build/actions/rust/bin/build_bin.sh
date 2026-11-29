@@ -1,8 +1,8 @@
 #!/bin/bash
 # Builds one binary for one target: `cargo fetch --locked` with the network
-# on, then `cargo auditable build --release --offline --locked`. Stages
-# <bin>-<version>-<target>.tar.gz (.zip on Windows) and the loose binary under
-# <out_dir>. Writes archive, bin, version, and toolchain to $GITHUB_OUTPUT.
+# on, then `cargo auditable build --release --offline --locked`. Writes
+# <bin>-<version>-<target>.tar.gz to <out_dir>, and archive, bin, version, and
+# toolchain to $GITHUB_OUTPUT.
 #
 # Usage: build/actions/rust/bin/build_bin.sh <path> <package> <bin> <target> <out_dir>
 
@@ -58,16 +58,14 @@ main() {
     [[ -n "$name" && -n "$version" && -n "$target_dir" ]] || exit 1
     bin="$(resolve_bin "$path" "$name" "$bin")"
 
-    local suffix archive
-    suffix="$(target_exe_suffix "$target")"
-    archive="$bin-$version-$target.$(target_archive_ext "$target")"
+    local archive="$bin-$version-$target.tar.gz"
     # The archive name becomes the last segment of the VSA's release URL.
     if [[ ! "$archive" =~ ^[A-Za-z0-9._-]+$ ]]; then
         printf 'Error: archive name %s has characters a release URL cannot carry (a version with build metadata is not supported)\n' "$archive" >&2
         exit 1
     fi
 
-    mkdir -p "$out_dir/bin"
+    mkdir -p "$out_dir"
     out_dir="$(cd "$out_dir" && pwd)"
 
     cd "$path"
@@ -77,17 +75,12 @@ main() {
     printf '\n== cargo auditable build ==\n'
     cargo auditable build --release --offline --locked --target "$target" --package "$name" --bin "$bin"
 
-    local built="$target_dir/$target/release/$bin$suffix"
-    if [[ ! -f "$built" ]]; then
-        printf 'Error: cargo did not write %s\n' "$built" >&2
+    local release_dir="$target_dir/$target/release"
+    if [[ ! -f "$release_dir/$bin" ]]; then
+        printf 'Error: cargo did not write %s\n' "$release_dir/$bin" >&2
         exit 1
     fi
-    cp "$built" "$out_dir/bin/$bin$suffix"
-    if [[ "$archive" == *.zip ]]; then
-        ( cd "$out_dir/bin" && 7z a -tzip -bso0 "$out_dir/$archive" "$bin$suffix" )
-    else
-        tar -czf "$out_dir/$archive" -C "$out_dir/bin" "$bin$suffix"
-    fi
+    tar -czf "$out_dir/$archive" -C "$release_dir" "$bin"
     printf '\nBuilt %s (sha256:%s)\n' "$archive" "$(sha256sum "$out_dir/$archive" | cut -d' ' -f1)"
 
     {

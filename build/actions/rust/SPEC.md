@@ -1,6 +1,6 @@
 # Wrangle Rust Build Types
 
-**Status:** The `crate` type's build and publish path is implemented ([README](README.md)); its consumer-side checks (`cargo-lock-check`, dependency pins, WL007, WL008) and the `rustbin` type are not. The rest is Phase 1 ecosystem research per [`docs/HOW_TO_ADD_A_BUILD_TYPE.md`](../../../docs/HOW_TO_ADD_A_BUILD_TYPE.md). The load-bearing ecosystem claims were checked against upstream source and on GitHub-hosted runners; the runs are linked under [Evidence](#evidence). Claims not yet proven are listed under [Open questions](#open-questions).
+**Status:** The `crate` type's build and publish path and the `rustbin` type are implemented ([README](README.md)); the consumer-side checks (`cargo-lock-check`, dependency pins, WL007, WL008) are not. The rest is Phase 1 ecosystem research per [`docs/HOW_TO_ADD_A_BUILD_TYPE.md`](../../../docs/HOW_TO_ADD_A_BUILD_TYPE.md). The load-bearing ecosystem claims were checked against upstream source and on GitHub-hosted runners; the runs are linked under [Evidence](#evidence). Claims not yet proven are listed under [Open questions](#open-questions).
 
 ## Overview
 
@@ -24,7 +24,7 @@ prep → scan → checks → build → attest → verify → publish (GitHub rel
                                                         ↘ adopter's publish job (crate only: crates.io)
 ```
 
-`crate` adds a `lockfile` job between `prep` and `scan` (see "Lockfile").
+`crate` adds a `lockfile` job between `prep` and `scan` (see "Lockfile"); `rustbin` adds a `collect` job between `build` and `attest`.
 
 ## Naming
 
@@ -49,7 +49,7 @@ The composites live together under `build/actions/rust/` (`checks/`, `crate/`, `
 ### SBOM — `syft`
 
 - **Crates:** the existing `sbom` tool over the source tree; syft's `rust-cargo-lock-cataloger` reads `Cargo.lock`.
-- **Binaries:** [`cargo auditable`](https://github.com/rust-secure-code/cargo-auditable) embeds the resolved dependency list in each binary (under 4 kB), so the shipped file is self-describing for `cargo audit bin`, Trivy, Grype, and OSV-Scanner. wrangle's existing syft adapter, unchanged, reads that list when pointed at a directory of the built binaries, including Mach-O and PE binaries scanned on Linux. The result is what was actually linked: 18 crates for a test binary whose `Cargo.lock` scan reported 47, the difference being dev-, build-, and other-platform dependencies. syft does not look inside archives, so `collect` scans the loose binaries before they are the only thing left in `dist/`.
+- **Binaries:** [`cargo auditable`](https://github.com/rust-secure-code/cargo-auditable) embeds the resolved dependency list in each binary (under 4 kB), so the shipped file is self-describing for `cargo audit bin`, Trivy, Grype, and OSV-Scanner. wrangle's existing syft adapter, unchanged, reads that list when pointed at a directory of the built binaries, including Mach-O and PE binaries scanned on Linux. The result is what was actually linked: 18 crates for a test binary whose `Cargo.lock` scan reported 47, the difference being dev-, build-, and other-platform dependencies. syft does not look inside archives, so `collect` extracts the binary from each archive it is about to checksum and scans those: the SBOM describes the bytes inside the attested archives, not a second copy a build cell uploaded beside them.
 - Cargo's native SBOM (`-Zsbom`) is still unstable.
 
 ### Publish targets and authentication
@@ -144,8 +144,21 @@ Step 6 is the binding check, and it runs after the upload. A mismatch cannot be 
 | `publish` | `contents: write` | `actions/publish_release`: create the release if absent, upload the attested set |
 
 - **`collect` is the one job Go does not have.** Go builds every target in one goreleaser invocation; a native-runner matrix needs a merge point before `attest`.
-- **Archives** are `<bin>-<version>-<target>.tar.gz` (`.zip` on Windows).
-- **`cargo-auditable`** is installed from its release assets (prebuilt for Linux, macOS, and Windows, each with a `.sha256`) through `lib/download_verify.sh` with a hardcoded checksum, never `cargo install` (which would compile its dependencies from source in the build job).
+- **Targets and runners.** The adopter passes `targets`, a space-separated list of triples; wrangle, not the adopter, picks each target's runner, so a call cannot move a cell onto a self-hosted runner. The table lives in `bin/targets.sh`:
+
+  | Target | Runner |
+  |---|---|
+  | `x86_64-unknown-linux-gnu` | `ubuntu-22.04` |
+  | `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` |
+  | `aarch64-apple-darwin` | `macos-15` |
+  | `x86_64-apple-darwin` | `macos-15-intel` |
+
+  Linux cells use the oldest hosted image so the binaries need the oldest glibc. The default is the first three; `macos-15-intel` is the last Intel macOS image GitHub hosts.
+- **One binary per invocation.** `bin` picks one when the package has several; `package` picks a workspace member. An archive holds that one file and nothing else.
+- **Archives** are `<bin>-<version>-<target>.tar.gz`. The version is the package's, from `cargo metadata`; one carrying `+build` metadata is rejected, because `+` does not survive a release-asset name.
+- **The cell artifact is named before the build runs.** `collect` reads each target's cell by the exact name `prep`'s target list implies and takes exactly one archive from it, so a cell cannot supply another target's archive, and a missing cell fails the release rather than shrinking it.
+- **`checksums.txt` is per release.** Two `rustbin` calls on one tag, or a `rustbin` and a Go call, each upload their own and the later one replaces the earlier. The archives and their bundles are unaffected.
+- **`cargo-auditable`** is installed from its release assets (prebuilt for Linux and macOS) by `tools/cargo-auditable/install.sh`, through `lib/download_verify.sh` with a hardcoded checksum per runner platform, never `cargo install` (which would compile its dependencies from source in the build job). The binary reports no version of its own, so the installer records the checksum it installed beside it to stay idempotent.
 - **`cargo install` users** rebuild from source and never see these VSAs. `cargo-binstall` verifies opt-in minisign signatures only, not Sigstore or GitHub attestations, so release-binary consumers verify with `actions/verify-vsa` or `ampel`.
 - macOS codesigning and notarization are build-type-agnostic (#240).
 
@@ -241,14 +254,14 @@ Both types reach Build L3 on the same terms as Go, python, and npm. No L3 sub-po
 | Authentic: signer and source repo bound | MEETS: per-type workflow SAN plus source-repo extension | MEETS: build_and_publish_crate.yml matches the signer regex | MEETS: build_and_publish_rustbin.yml matches it |
 | Accuracy: tenant-computed subject digests (permitted, disclosed) | Disclosed: hash step in the build job | Disclosed: digest taken and `.crate` uploaded in the build job, before the step that runs dependency code | Disclosed, narrower: checksums written in collect, which runs no adopter code |
 | Unforgeable: no id-token in jobs that run adopter code | MEETS | MEETS: build is contents: read | MEETS: build cells and collect are contents: read |
-| Unforgeable: workflow-command injection blocked | MEETS: ::stop-commands:: guard in each composite | MEETS: guard in lockfile/, checks/, crate/ | To do: wire the guard into bin/ |
+| Unforgeable: workflow-command injection blocked | MEETS: ::stop-commands:: guard in each composite | MEETS: guard in lockfile/, checks/, crate/ | MEETS: guard in bin/, bin/collect/, bin/targets/ |
 | Completeness: externalParameters full, resolvedDependencies best-effort | MEETS, disclosed | MEETS, disclosed; a generated Cargo.lock is not in source, so disclose it too | Same |
 | builder.id differs per build mode | MEETS: one workflow per mode | MEETS: own workflow | MEETS: own workflow |
 | Isolated: build can't reach platform secrets | MEETS: env -i allowlist, persist-credentials: false | MEETS with the same controls; a future sandbox would add more | Same |
-| Isolated: no overlap or persistence between builds | MEETS: fresh GitHub-hosted VM per job | MEETS: Linux | MEETS: Linux, macOS, Windows hosted runners |
+| Isolated: no overlap or persistence between builds | MEETS: fresh GitHub-hosted VM per job | MEETS: Linux | MEETS: Linux and macOS hosted runners |
 | Isolated: no cache poisoning | MEETS: per-type cache table | MEETS: no rust-cache, sccache, or restored CARGO_HOME/target on release | Same |
 | Isolated: no remote-influence services | MEETS | MEETS | MEETS |
-| Hosted | MEETS: ubuntu-latest; self-hosted voids it | MEETS: ubuntu; self-hosted voids it | MEETS: ubuntu, macos, windows hosted; self-hosted voids it |
+| Hosted | MEETS: ubuntu-latest; self-hosted voids it | MEETS: ubuntu; self-hosted voids it | MEETS: wrangle picks the ubuntu or macos hosted runner per target; the caller cannot |
 | Distribution and publish order | Go and container publish before verify; python and npm stop before publish | Verify-vsa before Trusted Publishing; digest gate after upload | Publish after verify; only the attested set is uploaded |
 | Build Track level | Build L3 | Build L3 | Build L3 |
 
@@ -287,7 +300,7 @@ What none of them do, and wrangle adds: a check that the published bytes are the
 
 ## Implementation notes
 
-- **Layout:** `build/actions/rust/{SPEC.md, README.md, test.bats}` plus `checks/`, `crate/`, and `bin/` composites with their helper scripts; `actions/publish-crate/` (adopter-invoked, beside `actions/verify-vsa`); `tools/cargo-lock-check/`.
+- **Layout:** `build/actions/rust/{SPEC.md, README.md, test.bats}` plus `checks/`, `crate/`, and `bin/` (with `bin/targets/` and `bin/collect/`) composites with their helper scripts; `actions/publish-crate/` (adopter-invoked, beside `actions/verify-vsa`); `tools/cargo-auditable/` (installer); `tools/cargo-lock-check/`.
 - **Workflows and examples:** `.github/workflows/build_and_publish_{crate,rustbin}.yml`; `gh_workflow_examples/build_{crate,rustbin}.yml`.
 - **Policies:** add `crate` and `rustbin` to `ECOS` in `tools/gen_policies/gen.sh` for the default and strict tiers; hand-write `wrangle-provenance-{crate,rustbin}-v1.hjson`, as for the other types.
 - **Shared changes:** `actions/prep` accepts the two new build types; `tools/catalog.json` gains `cargo-lock-check`; the consumer policy and `actions/verify-vsa` gain the optional levels requirement; `actions/verify_release` takes a per-subject resourceUri (a template filled with each asset's basename) and `actions/verify-vsa` a release-URL prefix it completes per file, alongside today's single value.
@@ -340,7 +353,7 @@ macOS profile:
 ## Open questions
 
 - **System prerequisites.** The breakage sample ran with `protoc`, `cmake`, `libclang`, and OpenSSL headers preinstalled, so it does not measure how often adopters need a setup step.
-- **Windows targets.** `cargo auditable build` works on `windows-2025`, but wrangle's helper scripts are untested there (one experiment already tripped on `GITHUB_PATH` needing a Windows-style path). Windows stays out of the documented target list until the fixture proves it.
+- **Windows targets.** Not supported. `cargo auditable build` works on `windows-2025`, but wrangle's shared shell helpers do not: the first to run, `lib/download_verify.sh`, rejects a correct download because `sha256sum` prefixes the digest with a backslash when the path holds one, as `RUNNER_TEMP` does there. Supporting Windows means making the shared helpers path-safe under Git Bash first.
 - **`requiredLevels` in CEL.** Unproven until a policy test exists.
 - **crates.io API rate policy.** The one-request-per-second figure comes from a summary of [crates.io/data-access](https://crates.io/data-access), not the page itself; confirm before sizing the publishing-regression check.
 - **Sandbox on self-hosted runners.** The wrapper assumes passwordless `sudo`. Without it the job fails closed and the adopter must opt out.
