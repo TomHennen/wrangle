@@ -798,7 +798,7 @@ This is the entire file an adopter needs. No secrets, no configuration, no depen
 | [OSSF Scorecard](https://scorecard.dev/) | Action (wraps `ossf/scorecard-action`) | Assesses repo security health across 18+ categories |
 | [Dependency Review](https://github.com/actions/dependency-review-action) | Action (wraps `actions/dependency-review-action`) | PR-time gate: blocks PRs that introduce known-vulnerable dependencies. Runs on `pull_request` events only |
 | wrangle-lint | Adapter (first-party Go) | Audits the adopter's supply-chain configuration (`.github/dependabot.yml`, crates.io publish jobs) for footguns that silently defeat dependency hygiene (see `tools/wrangle-lint/SPEC.md`) |
-| cargo-lock-check | Adapter (first-party Go) | Checks every `Cargo.lock` against crates.io: foreign sources, versions inside the adoption delay, token publishes after trusted ones (see `tools/cargo-lock-check/SPEC.md`). Opt-in, not in the default `tools` list |
+| cargo-lock-check | Adapter (first-party Go) | Checks every `Cargo.lock` against crates.io: foreign sources, token publishes after trusted ones (see `tools/cargo-lock-check/SPEC.md`). Opt-in, not in the default `tools` list |
 
 ### Two Tool Patterns
 

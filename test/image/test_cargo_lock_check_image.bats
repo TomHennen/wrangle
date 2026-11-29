@@ -56,21 +56,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 TOML
 }
 
-@test "cargo-lock-check image: old crates.io versions -> exit 0 (the live index dates them)" {
+@test "cargo-lock-check image: crates.io versions -> exit 0 (read from the live index)" {
     _old_lock
     run wrangle_image_scan wrangle-cargo-lock-check:test "$SRC" "$OUT" bridge
     [ "$status" -eq 0 ]
     wrangle_assert_sarif "$OUT"
     [ "$(jq '[.runs[].results[]] | length' "$OUT/output.sarif")" -eq 0 ]
     wrangle_assert_src_unchanged "$SRC" 1
-}
-
-@test "cargo-lock-check image: a version crates.io never published -> exit 1 (CLC002)" {
-    _old_lock
-    printf '\n[[package]]\nname = "serde"\nversion = "0.0.999"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' >> "$SRC/Cargo.lock"
-    run wrangle_image_scan wrangle-cargo-lock-check:test "$SRC" "$OUT" bridge
-    [ "$status" -eq 1 ]
-    [ "$(jq -r '.runs[].results[].ruleId' "$OUT/output.sarif")" = "CLC002" ]
 }
 
 @test "cargo-lock-check image: registry unreachable -> exit 2, not a clean scan" {

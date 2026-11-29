@@ -26,9 +26,8 @@ import (
 )
 
 const (
-	cratesIOSource    = "registry+https://github.com/rust-lang/crates.io-index"
-	configRelPath     = ".wrangle/cargo-lock-check.json"
-	defaultMinAgeDays = 7
+	cratesIOSource = "registry+https://github.com/rust-lang/crates.io-index"
+	configRelPath  = ".wrangle/cargo-lock-check.json"
 	// Versions published longer ago than this are not checked for a publishing
 	// regression: each check costs a rate-limited crates.io API request.
 	regressionWindow = 30 * 24 * time.Hour
@@ -45,7 +44,6 @@ type ruleMeta struct {
 
 var rules = map[string]ruleMeta{
 	"CLC001": {"error", "8.0", "Locked package comes from a source other than crates.io"},
-	"CLC002": {"error", "7.0", "Locked version is younger than the adoption delay"},
 	"CLC003": {"warning", "5.0", "Locked version was token-published after trusted-published versions"},
 	"CLC004": {"warning", "4.0", "Cargo manifest without any Cargo.lock: nothing was checked"},
 }
@@ -63,13 +61,11 @@ type exemption struct {
 }
 
 type config struct {
-	MinAgeDays     *int        `json:"min-age-days"`
 	AllowedSources []string    `json:"allowed-sources"`
 	Exemptions     []exemption `json:"exemptions"`
 }
 
 type policy struct {
-	minAge  time.Duration
 	sources map[string]bool
 	exempt  map[string]bool
 }
@@ -78,11 +74,7 @@ var exemptionRe = regexp.MustCompile(`^[A-Za-z0-9_-]+@[0-9A-Za-z.+-]+$`)
 
 // loadPolicy reads the optional config file; absent means defaults.
 func loadPolicy(srcDir string) (policy, error) {
-	p := policy{
-		minAge:  defaultMinAgeDays * day,
-		sources: map[string]bool{},
-		exempt:  map[string]bool{},
-	}
+	p := policy{sources: map[string]bool{}, exempt: map[string]bool{}}
 	raw, err := os.ReadFile(filepath.Join(srcDir, filepath.FromSlash(configRelPath)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return p, nil
@@ -98,12 +90,6 @@ func loadPolicy(srcDir string) (policy, error) {
 	}
 	if dec.More() {
 		return p, fmt.Errorf("%s: trailing data after the JSON object", configRelPath)
-	}
-	if c.MinAgeDays != nil {
-		if *c.MinAgeDays < 0 || *c.MinAgeDays > 3650 {
-			return p, fmt.Errorf("%s: min-age-days must be between 0 and 3650", configRelPath)
-		}
-		p.minAge = time.Duration(*c.MinAgeDays) * day
 	}
 	for _, s := range c.AllowedSources {
 		if s == "" || s != sourceKey(s) {
@@ -258,7 +244,7 @@ func (c *checker) check(srcDir string) ([]finding, error) {
 			case !c.pol.sources[sourceKey(p.Source)]:
 				findings = append(findings, finding{"CLC001", uri, p.line, fmt.Sprintf(
 					"%s %s is locked to `%s`, not crates.io. Such a source bypasses crates.io's "+
-						"malware removal and has no publish time or checksum to check. Depend on a "+
+						"malware removal and has no registry checksum or publishing record. Depend on a "+
 						"crates.io release, or add \"%s\" to `allowed-sources` in %s.",
 					p.Name, p.Version, p.Source, sourceKey(p.Source), configRelPath)})
 			}
@@ -284,23 +270,11 @@ func (c *checker) check(srcDir string) ([]finding, error) {
 		}
 		pub, ok := pubtimes[p.Name][p.Version]
 		if !ok {
-			findings = append(findings, finding{"CLC002", lp.uri, p.line, fmt.Sprintf(
-				"%s %s has no publish time in the crates.io index (the version is absent or "+
-					"removed, or the index entry carries no `pubtime`), so its age cannot be "+
-					"established. Lock a version that is in the index, or exempt \"%s\" with a "+
-					"justification in %s.", p.Name, p.Version, id, configRelPath)})
+			fmt.Fprintf(c.log, "cargo-lock-check: %s has no publish time in the crates.io index; "+
+				"its publishing method is not checked\n", id)
 			continue
 		}
-		age := c.now.Sub(pub)
-		if c.pol.minAge > 0 && age < c.pol.minAge {
-			findings = append(findings, finding{"CLC002", lp.uri, p.line, fmt.Sprintf(
-				"%s %s was published %s, less than %d day%s ago, before the community has had "+
-					"time to surface a compromised release. Lock an older version, wait, or "+
-					"exempt \"%s\" with a justification in %s.",
-				p.Name, p.Version, pub.UTC().Format(time.RFC3339), int(c.pol.minAge/day),
-				plural(int(c.pol.minAge/day)), id, configRelPath)})
-		}
-		if age < regressionWindow {
+		if c.now.Sub(pub) < regressionWindow {
 			if recent[p.Name] == nil {
 				recent[p.Name] = map[string]bool{}
 			}

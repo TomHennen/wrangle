@@ -2,7 +2,7 @@
 
 Checks every `Cargo.lock` in a repository against the crates.io registry, for
 supply-chain signals a vulnerability scanner does not carry: where each locked
-package comes from, how long ago it was published, and how it was published.
+package comes from and how it was published.
 Design rationale is in the [Rust build-type spec](../../build/actions/rust/SPEC.md#lockfile-checks--a-new-first-party-scan-tool).
 
 | Property | Value |
@@ -20,8 +20,7 @@ Design rationale is in the [Rust build-type spec](../../build/actions/rust/SPEC.
 | Rule | Level | What it flags | Source |
 |------|-------|---------------|--------|
 | CLC001 | error | A locked package whose `source` is not crates.io and is not in `allowed-sources`. Packages with no `source` (workspace members, path dependencies) pass. | the lockfile |
-| CLC002 | error | A locked crates.io version published less than `min-age-days` ago, or one with no publish time in the index (absent or removed version, or an entry without `pubtime`). | `pubtime` in the [sparse index](https://doc.rust-lang.org/cargo/reference/registry-index.html) |
-| CLC003 | warning | A locked version published in the last 30 days with an API token, when an earlier version of the crate was published through Trusted Publishing. | `trustpub_data` in the crates.io API |
+| CLC003 | warning | A locked version published in the last 30 days with an API token, when an earlier version of the crate was published through Trusted Publishing. | `pubtime` in the [sparse index](https://doc.rust-lang.org/cargo/reference/registry-index.html) for recency, `trustpub_data` in the crates.io API |
 | CLC004 | warning | A `Cargo.toml` exists but no `Cargo.lock` does, so nothing was checked. Located at the shallowest manifest. | the source tree |
 
 Every lockfile named `Cargo.lock` under the source tree is read, except under
@@ -33,7 +32,6 @@ package's `[[package]]` line. A tree with neither a `Cargo.lock` nor a
 
 ```json
 {
-  "min-age-days": 7,
   "allowed-sources": ["git+https://github.com/example/forked-dep"],
   "exemptions": [
     { "package": "serde@1.0.230", "justification": "fixes RUSTSEC-2026-0001" }
@@ -41,12 +39,11 @@ package's `[[package]]` line. A tree with neither a `Cargo.lock` nor a
 }
 ```
 
-- `min-age-days` — default 7; `0` turns CLC002's age check off.
 - `allowed-sources` — lockfile `source` values, without the `?query` and
   `#commit` suffix. An entry allows every revision of that repository or
   registry.
 - `exemptions` — one `name@version` each, with a required `justification`. An
-  exempted version skips CLC002 and CLC003, and is never looked up in the API.
+  exempted version skips CLC003 and is never looked up in the API.
   It does not skip CLC001.
 
 An unknown key, a malformed entry, or an exemption without a justification is
@@ -68,9 +65,9 @@ Follows the [crates.io data-access policy](https://crates.io/data-access):
 - Every request sends `User-Agent: wrangle-cargo-lock-check (https://github.com/TomHennen/wrangle)`, the contact the policy asks for.
 
 HTTP 429 and 5xx responses are retried with backoff. The first lookup that
-still fails stops the run. That failure, a malformed lockfile, or a recent version missing from the API's 25 most recent
-releases is a tool error (exit 2): the tool never reports a clean scan it could
-not complete.
+still fails stops the run. That failure, a malformed lockfile, or a recent
+version missing from the API's 25 most recent releases is a tool error
+(exit 2), not a clean scan.
 
 ## Testing
 
@@ -91,3 +88,7 @@ not complete.
   longest ago within the 30 days get no CLC003 check, on this run or a later
   one with the same lockfile.
 - CLC004 is a result like any other: under `:fail` it fails the check.
+- The tool does not check how old a locked version is. That is enforced where
+  versions are chosen: Dependabot's cooldown (wrangle-lint WL005 and WL007).
+- A locked version with no `pubtime` in the index (absent or removed) gets no
+  CLC003 check; stderr names it.
