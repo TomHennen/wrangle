@@ -15,7 +15,7 @@ description: >
 
 inputs:
   build-type:
-    description: "Build type (go, python, npm, container) — namespaces the computed names and metadata dir."
+    description: "Build type (go, python, npm, crate, container) — namespaces the computed names and metadata dir."
     required: true
   shortname:
     description: "The build composite's path-derived shortname (empty at the repo root)."

@@ -21,6 +21,33 @@ skip_or_fail() {
     skip "$1"
 }
 
+# need_cargo: the Rust tests run real cargo.
+need_cargo() {
+    command -v cargo >/dev/null 2>&1 || skip_or_fail "cargo not on PATH"
+}
+
+# wrangle_crate_fixture <dir> [name]: a committed, dependency-free library crate
+# with a build.rs and no Cargo.lock.
+wrangle_crate_fixture() {
+    local dir="$1" name="${2:-wr-fixture}"
+    mkdir -p "$dir/src"
+    cat > "$dir/Cargo.toml" <<TOML
+[package]
+name = "$name"
+version = "0.1.0"
+edition = "2021"
+description = "wrangle test fixture"
+license = "MIT"
+build = "build.rs"
+TOML
+    printf 'fn main() {\n    println!("cargo:rerun-if-changed=build.rs");\n}\n' > "$dir/build.rs"
+    printf 'pub fn answer() -> u32 {\n    42\n}\n' > "$dir/src/lib.rs"
+    printf 'target/\n' > "$dir/.gitignore"
+    git -C "$dir" init -q
+    git -C "$dir" add -A
+    git -C "$dir" -c user.email=test@example.com -c user.name=test commit -qm init
+}
+
 # A digest-pinned curated toolbox image used across the signer tests.
 WRANGLE_TEST_TOOLBOX_IMAGE="ghcr.io/tomhennen/wrangle/attest-toolbox@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 

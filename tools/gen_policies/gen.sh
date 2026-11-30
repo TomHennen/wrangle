@@ -3,7 +3,7 @@
 # from one template. The scan tenets (osv/zizmor/wrangle-lint) and the SLSA/SBOM
 # tenet list live once in policy.hjson.in; strict appends scorecard-tenet.hjson.in.
 # Ampel sources tenets only over http/git+, never a local path, so a single
-# committed template + this generator is the only way to keep the eight files
+# committed template + this generator is the only way to keep the generated files
 # from drifting. CI regenerates and diffs (policies/test.bats).
 #
 # Usage: tools/gen_policies/gen.sh [output_dir]   (default: policies/)
@@ -18,7 +18,7 @@ OUT_DIR="${1:-$REPO_ROOT/policies}"
 TEMPLATE="$SCRIPT_DIR/policy.hjson.in"
 SCORECARD="$SCRIPT_DIR/scorecard-tenet.hjson.in"
 
-ECOS=(go npm python container)
+ECOS=(go npm python container crate)
 
 # emit <tier> <eco>: substitute the eco/tier tokens, splice the scorecard tenet
 # for strict, and write policies/wrangle-<tier>-<eco>-v1.hjson.

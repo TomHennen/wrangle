@@ -1,0 +1,58 @@
+# Copy this file to your repo at .github/workflows/build_crate.yml
+#
+# Before first use (details: build/actions/rust/README.md):
+# 1. Publish the crate's first version by hand — crates.io only accepts
+#    Trusted Publishing for a crate that already exists.
+# 2. Add a Trusted Publisher in the crate's crates.io settings:
+#    - Owner / Repository: <your-github-org-or-user> / <your-repo>
+#    - Workflow filename: build_crate.yml
+#    - Environment: crates-io
+# 3. Turn on the crate's "Trusted Publishing only" setting.
+#
+# The crates.io publish runs in this workflow (not inside wrangle's reusable
+# workflow) because crates.io matches the calling workflow's filename.
+#
+# This template sets `release-events: tag-only`, so only tag pushes publish.
+name: Crate Build
+
+on:
+  push:
+    branches: ["main"]  # source scan + build on main (no publish); drop to skip per-merge builds
+    tags: ["v*"]       # publish on version tags
+  pull_request:
+    branches: ["**"]   # build + test on PRs (no publish)
+  workflow_dispatch:
+
+jobs:
+  build:
+    # Maximum the caller grants; wrangle's internal jobs each drop to the subset they actually need.
+    permissions:
+      contents: write   # wrangle attaches the .crate and its signed bundle to the tag's GitHub Release
+      id-token: write   # OIDC for Sigstore signing
+      attestations: write   # wrangle's attest job writes GitHub-issued SLSA provenance
+      actions: read  # source scan: Scorecard reads the Actions API
+      security-events: write  # source-scan SARIF -> Security tab
+    uses: TomHennen/wrangle/.github/workflows/build_and_publish_crate.yml@v0.4.2 # zizmor: ignore[unpinned-uses] - immutable
+    with:
+      path: "."
+      release-events: tag-only          # only tag pushes publish (recommended default)
+      # package: my-crate               # optional: one member of a workspace
+
+  publish:
+    # should-release is "true" only on a release event; needs: [build] means
+    # wrangle's scan, checks, build, and policy verification all passed.
+    if: ${{ needs.build.outputs.should-release == 'true' }}
+    needs: [build]
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      id-token: write   # OIDC for crates.io Trusted Publishing
+      contents: read
+    steps:
+      # Verifies the built .crate against wrangle's signed VSA, uploads those
+      # exact bytes, and confirms crates.io recorded their digest. The job
+      # needs no checkout and no Rust toolchain.
+      - uses: TomHennen/wrangle/actions/publish-crate@v0.4.2 # zizmor: ignore[unpinned-uses] - immutable
+        with:
+          dist-artifact-name: ${{ needs.build.outputs.dist-artifact-name }}
+          resource-uri: ${{ needs.build.outputs.resource-uri }}
