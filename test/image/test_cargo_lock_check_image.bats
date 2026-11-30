@@ -53,6 +53,7 @@ checksum = "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd"
 name = "serde"
 version = "1.0.100"
 source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4473e8506b213730ff2061073b48fa51dcc66349219e2e7c5608f0296a1d95a"
 TOML
 }
 
@@ -72,6 +73,14 @@ TOML
     run wrangle_image_scan wrangle-cargo-lock-check:test "$SRC" "$OUT" bridge
     [ "$status" -eq 1 ]
     [ "$(jq -r '[.runs[].results[].ruleId] | join(",")' "$OUT/output.sarif")" = "CLC006,CLC006" ]
+}
+
+@test "cargo-lock-check image: checksum differs from the live index -> exit 1 (CLC007)" {
+    _old_lock
+    sed -i 's/^checksum = "f4473e85/checksum = "00000000/' "$SRC/Cargo.lock"
+    run wrangle_image_scan wrangle-cargo-lock-check:test "$SRC" "$OUT" bridge
+    [ "$status" -eq 1 ]
+    [ "$(jq -r '[.runs[].results[].ruleId] | join(",")' "$OUT/output.sarif")" = "CLC007" ]
 }
 
 @test "cargo-lock-check image: registry unreachable -> exit 2, not a clean scan" {

@@ -2,7 +2,8 @@
 
 Checks every `Cargo.lock` in a repository against the crates.io registry, for
 supply-chain signals a vulnerability scanner does not carry: where each locked
-package comes from and how it was published.
+package comes from, whether it is what crates.io serves, and how it was
+published.
 Design rationale is in the [Rust build-type spec](../../build/actions/rust/SPEC.md#lockfile-checks--a-new-first-party-scan-tool).
 
 | Property | Value |
@@ -20,6 +21,7 @@ Design rationale is in the [Rust build-type spec](../../build/actions/rust/SPEC.
 | Rule | Level | What it flags | Source |
 |------|-------|---------------|--------|
 | CLC001 | error | A locked package whose `source` is not crates.io and is not in `allowed-sources`. Packages with no `source` (workspace members, path dependencies) pass. | the lockfile |
+| CLC007 | error | A locked crates.io version whose lockfile `checksum` differs from the index `cksum` for that version, or that has no `checksum`: the lockfile accepts bytes other than what crates.io serves (a replaced source, or a hand edit). Not exemptable. Yanked versions are compared too. | `cksum` in the sparse index |
 | CLC003 | warning | A locked version published in the last 30 days with an API token, when an earlier version of the crate was published through Trusted Publishing. | `pubtime` in the [sparse index](https://doc.rust-lang.org/cargo/reference/registry-index.html) for recency, `trustpub_data` in the crates.io API |
 | CLC006 | warning | A locked crates.io version, or its whole crate, is not in the sparse index: crates.io deleted it or never published it. Yanked versions stay in the index and do not fire. | the sparse index |
 | CLC004 | warning | A `Cargo.toml` exists but no `Cargo.lock` does, so nothing was checked. Located at the shallowest manifest. | the source tree |
@@ -45,7 +47,7 @@ package's `[[package]]` line. A tree with neither a `Cargo.lock` nor a
   registry.
 - `exemptions` — one `name@version` each, with a required `justification`. An
   exempted version skips CLC003 and CLC006, and is never looked up in the API.
-  It does not skip CLC001.
+  It does not skip CLC001 or CLC007.
 
 An unknown key, a malformed entry, or an exemption without a justification is
 a tool error. To make the whole tool advisory, select it as
@@ -93,4 +95,7 @@ version missing from the API's 25 most recent releases is a tool error
   versions are chosen: Dependabot's cooldown (wrangle-lint WL005 and WL007).
 - A version the index lists without a `pubtime` gets no CLC003 check. The run
   names it on stderr and in `toolExecutionNotifications`, never as a result.
+- CLC007 needs no API request, so the lookup budget never skips it. It
+  cannot run for a version the index does not list; that is CLC006.
+- An index entry without a SHA-256 `cksum` is a tool error.
 - Rule ids CLC002 and CLC005 are retired and not reused.

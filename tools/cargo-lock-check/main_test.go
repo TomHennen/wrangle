@@ -88,10 +88,31 @@ func lock(pkgs ...string) string {
 	return "version = 4\n\n" + strings.Join(pkgs, "\n")
 }
 
+// Checksums of the recorded versions, as testdata/index lists them.
+var recordedSums = map[string]string{
+	"cfg-if@1.0.0":   "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd",
+	"bytesize@2.6.0": "351a3e803ee3c6eaeee6b00076b767514b37c32a73d326c3ec7abddb7d6c3493",
+	"bytesize@2.7.0": "7354288c522e7e980fafd2075d63d1285794c3a6a16cdd492f189ea406e5f18b",
+}
+
+const zeroSum = "0000000000000000000000000000000000000000000000000000000000000000"
+
+// pkg writes a lock entry; a recorded crates.io version gets its real checksum.
 func pkg(name, version, sourceLine string) string {
+	sum := ""
+	if sourceLine == crates {
+		sum = recordedSums[name+"@"+version]
+	}
+	return pkgSum(name, version, sourceLine, sum)
+}
+
+func pkgSum(name, version, sourceLine, sum string) string {
 	s := "[[package]]\nname = \"" + name + "\"\nversion = \"" + version + "\"\n"
 	if sourceLine != "" {
 		s += sourceLine + "\n"
+	}
+	if sum != "" {
+		s += "checksum = \"" + sum + "\"\n"
 	}
 	return s
 }
@@ -168,6 +189,16 @@ func TestChecks(t *testing.T) {
 			lock:   lock(pkg("bytesize", "2.7.0", crates)),
 			config: `{"exemptions": [{"package": "bytesize@2.6.0", "justification": "x"}]}`,
 			want:   "CLC003", apiHits: 1},
+		{name: "checksum differs from the index", now: "2026-11-28T00:00:00Z",
+			lock: lock(pkgSum("cfg-if", "1.0.0", crates, zeroSum)), want: "CLC007"},
+		{name: "crates.io entry without a checksum", now: "2026-11-28T00:00:00Z",
+			lock: lock(pkgSum("cfg-if", "1.0.0", crates, "")), want: "CLC007"},
+		{name: "checksum mismatch is not exemptable", now: "2026-11-28T00:00:00Z",
+			lock:   lock(pkgSum("cfg-if", "1.0.0", crates, zeroSum)),
+			config: `{"exemptions": [{"package": "cfg-if@1.0.0", "justification": "x"}]}`, want: "CLC007"},
+		{name: "format-1 lockfile keeps checksums under [metadata]", now: "2026-11-28T00:00:00Z",
+			lock: "[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\n" + crates + "\n\n[metadata]\n" +
+				"\"checksum cfg-if 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)\" = \"" + recordedSums["cfg-if@1.0.0"] + "\"\n"},
 		{name: "version absent from the index", now: "2026-08-05T00:00:00Z",
 			lock: lock(pkg("bytesize", "99.0.0", crates)), want: "CLC006"},
 		{name: "crate absent from the index", now: "2026-08-05T00:00:00Z",
@@ -210,8 +241,8 @@ func TestEveryLockfileIsChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].uri != "fuzz/Cargo.lock" || got[0].line != 8 {
-		t.Errorf("want one finding at fuzz/Cargo.lock:8, got %+v", got)
+	if len(got) != 1 || got[0].uri != "fuzz/Cargo.lock" || got[0].line != 9 {
+		t.Errorf("want one finding at fuzz/Cargo.lock:9, got %+v", got)
 	}
 	if f.indexHits.Load() != 1 {
 		t.Errorf("index requests = %d, want 1 (one per distinct crate)", f.indexHits.Load())
@@ -251,10 +282,10 @@ func (s *stubRegistry) published(name string) time.Time {
 	return s.now.Add(-time.Duration(n+1) * time.Hour)
 }
 
-func (s *stubRegistry) pubtimes(names map[string]bool) (map[string]map[string]time.Time, error) {
-	out := map[string]map[string]time.Time{}
+func (s *stubRegistry) indexVersions(names map[string]bool) (map[string]map[string]indexVersion, error) {
+	out := map[string]map[string]indexVersion{}
 	for name := range names {
-		out[name] = map[string]time.Time{"1.0.0": s.published(name)}
+		out[name] = map[string]indexVersion{"1.0.0": {published: s.published(name), cksum: zeroSum}}
 	}
 	return out, nil
 }
@@ -267,7 +298,7 @@ func (s *stubRegistry) publishHistory(name string) ([]publishedVersion, error) {
 func TestLookupBudget(t *testing.T) {
 	var pkgs []string
 	for i := 0; i < 5; i++ {
-		pkgs = append(pkgs, pkg(fmt.Sprintf("c%03d", i), "1.0.0", crates))
+		pkgs = append(pkgs, pkgSum(fmt.Sprintf("c%03d", i), "1.0.0", crates, zeroSum))
 	}
 	root := writeTree(t, map[string]string{"Cargo.lock": lock(pkgs...)})
 	for _, tc := range []struct{ budget, notes int }{{5, 0}, {3, 1}} {
@@ -316,10 +347,10 @@ func TestListedVersionWithoutPubtime(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			t.Errorf("unexpected API request %s", r.URL.Path)
 		}
-		w.Write([]byte(`{"name":"undated","vers":"1.0.0","yanked":false}` + "\n"))
+		w.Write([]byte(`{"name":"undated","vers":"1.0.0","cksum":"` + zeroSum + `","yanked":false}` + "\n"))
 	}))
 	defer srv.Close()
-	root := writeTree(t, map[string]string{"Cargo.lock": lock(pkg("undated", "1.0.0", crates))})
+	root := writeTree(t, map[string]string{"Cargo.lock": lock(pkgSum("undated", "1.0.0", crates, zeroSum))})
 	var log bytes.Buffer
 	c := checker{reg: newHTTPRegistry(srv.URL, srv.URL), pol: policy{}, now: at("2026-11-28T00:00:00Z"), log: &log, maxLookups: maxAPILookups}
 	got, err := c.check(root)
@@ -342,7 +373,7 @@ func TestIndexFailureStopsEarly(t *testing.T) {
 	for i := 0; i < 400; i++ {
 		names[fmt.Sprintf("c%03d", i)] = true
 	}
-	if _, err := newHTTPRegistry(srv.URL, srv.URL).pubtimes(names); err == nil {
+	if _, err := newHTTPRegistry(srv.URL, srv.URL).indexVersions(names); err == nil {
 		t.Fatal("want an error")
 	}
 	if n := hits.Load(); n > 4*indexWorkers {
@@ -382,7 +413,7 @@ func TestRegistryFailuresFailClosed(t *testing.T) {
 
 	for _, code := range []int{http.StatusInternalServerError, http.StatusTooManyRequests, http.StatusForbidden} {
 		status.Store(int32(code))
-		if _, err := reg.pubtimes(map[string]bool{"cfg-if": true}); err == nil {
+		if _, err := reg.indexVersions(map[string]bool{"cfg-if": true}); err == nil {
 			t.Errorf("index HTTP %d: want an error", code)
 		}
 		if _, err := reg.publishHistory("cfg-if"); err == nil {
@@ -477,7 +508,7 @@ func TestRunWritesSARIF(t *testing.T) {
 	}
 	r := doc.Runs[0].Results[0]
 	loc := r.Locations[0].PhysicalLocation
-	if r.RuleID != "CLC001" || r.Level != "error" || loc.ArtifactLocation.URI != "sub/Cargo.lock" || loc.Region.StartLine != 8 {
+	if r.RuleID != "CLC001" || r.Level != "error" || loc.ArtifactLocation.URI != "sub/Cargo.lock" || loc.Region.StartLine != 9 {
 		t.Errorf("unexpected result: %+v", r)
 	}
 }

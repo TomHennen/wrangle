@@ -157,11 +157,12 @@ Step 6 is the binding check, and it runs after the upload. A mismatch cannot be 
 
 ### Lockfile checks — a new first-party scan tool
 
-Three checks need the same inputs (the lockfile plus a registry lookup per entry), so they share one first-party Go adapter, `tools/cargo-lock-check/`, built like `wrangle-lint`. It reads `Cargo.lock` from the read-only source tree, has network egress, and writes SARIF.
+Four checks need the same inputs (the lockfile plus a registry lookup per entry), so they share one first-party Go adapter, `tools/cargo-lock-check/`, built like `wrangle-lint`. It reads `Cargo.lock` from the read-only source tree, has network egress, and writes SARIF.
 
 | Check | Level | Fires when | Source |
 |---|---|---|---|
 | Foreign source | error | a locked package comes from anything but crates.io and is not allowlisted | the entry's `source` field |
+| Checksum mismatch | error | a locked crates.io version's `checksum` is missing or differs from the index `cksum`: the lockfile was resolved against a replaced source or edited by hand. Not exemptable | `cksum` in the sparse index |
 | Not in the index | warning | a locked crates.io version, or its crate, is absent from the sparse index: deleted by crates.io or never published (a yanked version is still listed) | the sparse index |
 | Publishing regression | warning | a recent locked version was published with an API token although earlier versions were trusted-published | `trustpub_data` in the crates.io API, `null` for token publishes; recency from `pubtime` in the sparse index |
 
@@ -222,6 +223,7 @@ Teams already on cargo-vet lose nothing: its unsigned Trusted Publishing check a
 | Tampering between build and publish | None. | VSA verification, then digest equality before and after upload. |
 | Poisoned build cache | Extracted sources and `target/` are trusted on reuse. | No caches on release builds. |
 | Freshly published malicious version | `min-publish-age`, opt-in and local. | WL005 and WL007 require a Dependabot cooldown for `cargo`; lockfiles wrangle generates use `min-publish-age`. |
+| A lockfile whose checksums are not crates.io's, because it was resolved against a replaced source (`[source.crates-io] replace-with`) or edited by hand | Cargo checks each download against the lockfile, not the lockfile against crates.io. | The "checksum mismatch" check compares every locked checksum with the crates.io index. |
 | A dependency pulled from a git repo or another registry instead of crates.io, for example added quietly in a PR | `Cargo.lock` records each package's source, but Cargo builds from any source the manifest names. | The "foreign source" check fails when a locked package comes from anywhere but crates.io and isn't allowlisted. Such sources skip crates.io's malware removal, and they have no lockfile checksum, so pins can't cover them. |
 | Tampered or off-CI release binaries | Nothing for release assets. Trusted Publishing covers crates.io uploads only, and cargo-binstall checks only opt-in minisign signatures. | L3 provenance and a VSA per archive, naming its download URL. A consumer who verifies finds no valid VSA for a swapped or off-CI archive and rejects it. Anyone with write access can still upload such an archive; verification is the control. |
 | Shipped binaries with unknown linked crates | `cargo auditable`, opt-in. | On by default, plus an SBOM. |

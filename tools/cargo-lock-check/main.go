@@ -47,6 +47,7 @@ var rules = map[string]ruleMeta{
 	"CLC003": {"warning", "5.0", "Locked version was token-published after trusted-published versions"},
 	"CLC004": {"warning", "4.0", "Cargo manifest without any Cargo.lock: nothing was checked"},
 	"CLC006": {"warning", "6.0", "Locked crates.io version is not in the crates.io index"},
+	"CLC007": {"error", "9.0", "Lockfile checksum is missing or differs from the crates.io index"},
 }
 
 type finding struct {
@@ -120,10 +121,11 @@ func sourceKey(source string) string {
 }
 
 type lockPackage struct {
-	Name    string `toml:"name"`
-	Version string `toml:"version"`
-	Source  string `toml:"source"`
-	line    int
+	Name     string `toml:"name"`
+	Version  string `toml:"version"`
+	Source   string `toml:"source"`
+	Checksum string `toml:"checksum"`
+	line     int
 }
 
 var packageHeaderRe = regexp.MustCompile(`^\s*\[\[package\]\]\s*(#.*)?$`)
@@ -135,6 +137,8 @@ func parseLock(path string) ([]lockPackage, error) {
 	}
 	var doc struct {
 		Package []lockPackage `toml:"package"`
+		// Lockfiles older than format 2 keep checksums here.
+		Metadata map[string]string `toml:"metadata"`
 	}
 	if err := toml.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -151,8 +155,12 @@ func parseLock(path string) ([]lockPackage, error) {
 		if len(lines) == len(doc.Package) {
 			doc.Package[i].line = lines[i]
 		}
-		if doc.Package[i].Name == "" || doc.Package[i].Version == "" {
+		p := &doc.Package[i]
+		if p.Name == "" || p.Version == "" {
 			return nil, fmt.Errorf("%s: package entry %d has no name or version", path, i+1)
+		}
+		if p.Checksum == "" {
+			p.Checksum = doc.Metadata[fmt.Sprintf("checksum %s %s (%s)", p.Name, p.Version, p.Source)]
 		}
 	}
 	return doc.Package, nil
@@ -254,7 +262,7 @@ func (c *checker) check(srcDir string) ([]finding, error) {
 	fmt.Fprintf(c.log, "cargo-lock-check: %d lockfile%s, %d crates.io package%s, %d distinct crate%s\n",
 		len(locks), plural(len(locks)), len(registryPkgs), plural(len(registryPkgs)), len(names), plural(len(names)))
 
-	pubtimes, err := c.reg.pubtimes(names)
+	index, err := c.reg.indexVersions(names)
 	if err != nil {
 		return nil, err
 	}
@@ -266,11 +274,28 @@ func (c *checker) check(srcDir string) ([]finding, error) {
 	for _, lp := range registryPkgs {
 		p := lp.pkg
 		id := p.Name + "@" + p.Version
+		entry, ok := index[p.Name][p.Version]
+		// Not exemptable: nothing legitimate changes a crates.io checksum.
+		switch {
+		case !ok:
+		case p.Checksum == "":
+			findings = append(findings, finding{"CLC007", lp.uri, p.line, fmt.Sprintf(
+				"%s %s is locked to crates.io with no `checksum`, so Cargo would accept any "+
+					"bytes for it. crates.io publishes %s for this version; regenerate the entry "+
+					"with Cargo against crates.io.", p.Name, p.Version, entry.cksum)})
+		case !strings.EqualFold(p.Checksum, entry.cksum):
+			findings = append(findings, finding{"CLC007", lp.uri, p.line, fmt.Sprintf(
+				"%s %s is locked with checksum %s, but crates.io publishes %s for this version. "+
+					"The lockfile accepts bytes other than what crates.io serves, as happens when "+
+					"it was resolved against a replaced source (`[source.crates-io] replace-with`) "+
+					"or edited by hand. Regenerate the entry with Cargo against crates.io.",
+				p.Name, p.Version, p.Checksum, entry.cksum)})
+		}
 		if c.pol.exempt[id] {
 			fmt.Fprintf(c.log, "cargo-lock-check: %s exempted by %s\n", id, configRelPath)
 			continue
 		}
-		pub, ok := pubtimes[p.Name][p.Version]
+		pub := entry.published
 		if !ok {
 			findings = append(findings, finding{"CLC006", lp.uri, p.line, fmt.Sprintf(
 				"%s %s is locked to crates.io but is not in the crates.io index: crates.io "+
