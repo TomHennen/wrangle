@@ -17,6 +17,11 @@
       "image": "ghcr.io/tomhennen/wrangle/wrangle-lint@sha256:5fd322575b244ab2da5533621baab0efeea06fb6779aeba4063cdfa7b30da493",
       "network": "none"
     },
+    "cargo-lock-check": {
+      "kind": "scan",
+      "image": "ghcr.io/tomhennen/wrangle/cargo-lock-check@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "network": "egress"
+    },
     "sbom": {
       "kind": "sbom",
       "image": "ghcr.io/tomhennen/wrangle/syft@sha256:3231d30a5f69059dac984f57eea88bc0ed315832299e5ed450577e4e3bec9949",

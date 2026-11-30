@@ -48,6 +48,8 @@ jobs:
           # the pinned catalog digest by the containerized signing.
           - path: tools/attest-toolbox
             imagename: ghcr.io/tomhennen/wrangle/attest-toolbox
+          - path: tools/cargo-lock-check
+            imagename: ghcr.io/tomhennen/wrangle/cargo-lock-check
           - path: tools/wrangle-lint
             imagename: ghcr.io/tomhennen/wrangle/wrangle-lint
           - path: tools/zizmor

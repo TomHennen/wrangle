@@ -279,6 +279,7 @@ run_one_tool() {
             local scanner_name=""
             case "$tool" in
                 osv) scanner_name="osv-scanner" ;;
+                cargo-lock-check) scanner_name="cargo-lock-check" ;;
                 wrangle-lint) scanner_name="wrangle-lint" ;;
                 zizmor) scanner_name="zizmor" ;;
             esac

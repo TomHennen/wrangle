@@ -1,6 +1,6 @@
 # Wrangle Rust Build Types
 
-**Status:** Phase 1 ecosystem research per [`docs/HOW_TO_ADD_A_BUILD_TYPE.md`](../../../docs/HOW_TO_ADD_A_BUILD_TYPE.md). Nothing here is implemented: no `action.yml`, reusable workflow, example, or fixture exists yet. The load-bearing ecosystem claims were checked against upstream source and on GitHub-hosted runners; the runs are linked under [Evidence](#evidence). Claims not yet proven are listed under [Open questions](#open-questions).
+**Status:** Phase 1 ecosystem research per [`docs/HOW_TO_ADD_A_BUILD_TYPE.md`](../../../docs/HOW_TO_ADD_A_BUILD_TYPE.md). Of the consumer-side checks, the lockfile checks and lint rules are implemented ([`tools/cargo-lock-check/`](../../../tools/cargo-lock-check/SPEC.md), WL007, WL008); dependency pins and the build types are not: no `action.yml`, reusable workflow, example, or fixture exists yet. The load-bearing ecosystem claims were checked against upstream source and on GitHub-hosted runners; the runs are linked under [Evidence](#evidence). Claims not yet proven are listed under [Open questions](#open-questions).
 
 ## Overview
 
@@ -157,21 +157,22 @@ Step 6 is the binding check, and it runs after the upload. A mismatch cannot be 
 
 ### Lockfile checks — a new first-party scan tool
 
-Three checks need the same inputs (the lockfile plus a registry lookup per entry), so they share one first-party Go adapter, `tools/cargo-lock-check/`, built like `wrangle-lint`. It reads `Cargo.lock` from the read-only source tree, has network egress, and writes SARIF.
+Four checks need the same inputs (the lockfile plus a registry lookup per entry), so they share one first-party Go adapter, `tools/cargo-lock-check/`, built like `wrangle-lint`. It reads `Cargo.lock` from the read-only source tree, has network egress, and writes SARIF.
 
 | Check | Level | Fires when | Source |
 |---|---|---|---|
 | Foreign source | error | a locked package comes from anything but crates.io and is not allowlisted | the entry's `source` field |
-| Too new | error | a locked version is younger than `min-age` (default 7 days, matching WL005) | `pubtime` in the sparse index, backfilled for every version |
-| Publishing regression | warning | a recent locked version was published with an API token although earlier versions were trusted-published | `trustpub_data` in the crates.io API, `null` for token publishes |
+| Checksum mismatch | error | a locked crates.io version's `checksum` is missing or differs from the index `cksum`: the lockfile was resolved against a replaced source or edited by hand. Not exemptable | `cksum` in the sparse index |
+| Not in the index | warning | a locked crates.io version, or its crate, is absent from the sparse index: deleted by crates.io or never published (a yanked version is still listed) | the sparse index |
+| Publishing regression | warning | a recent locked version was published with an API token although earlier versions were trusted-published | `trustpub_data` in the crates.io API, `null` for token publishes; recency from `pubtime` in the sparse index |
 
-- **"Too new" needs no diff.** It checks every locked entry on every run, so it gates PRs and releases alike, however the lockfile was changed. Old entries pass forever.
-- **Overriding the cooldown.** Adopters can change `min-age` (zero turns the check off), make the whole tool advisory with `cargo-lock-check:info`, or exempt one `name@version` with a required justification in the tool's config file. The per-version exemption is the one that matters: a security fix published today is younger than the cooldown, and waiting it out leaves the vulnerability in place. The same `min-age` and exemptions apply when wrangle generates a lockfile; if a required dependency has no version old enough, generation fails naming the crate, and the adopter exempts it.
-- **"Publishing regression"** is the visible signature of a stolen token. `trustpub_data` is unsigned, so it is a warning, and it only looks at recently published versions: the crates.io API asks for at most one request per second, while the sparse index is unmetered.
+- **Dependency age is enforced where versions are chosen, not in this tool.** For a committed `Cargo.lock` that is Dependabot's cooldown (WL005, with WL007 requiring the `cargo` entry); for a lockfile wrangle generates it is Cargo's `min-publish-age`.
+- **Overrides.** Adopters can allowlist a source, make the whole tool advisory with `cargo-lock-check:info`, or exempt one `name@version` from the two warning-level checks with a required justification, in `.wrangle/cargo-lock-check.json`.
+- **"Publishing regression"** is the visible signature of a stolen token. `trustpub_data` is unsigned, so it is a warning, and it only looks at versions published in the last 30 days: the crates.io [data-access policy](https://crates.io/data-access) allows at most one API request per second, while the sparse index is unmetered.
 - **This replaces three pieces of the earlier draft:**
   - *`cargo-deny`.* Its source allowlist is a field comparison on `Cargo.lock`. Running it needs `cargo metadata` — a toolchain, a populated `CARGO_HOME`, and egress — which does not fit the adapter contract. Bans and licenses are worth having but are not supply-chain controls wrangle needs to own; adopters can run `cargo deny` themselves.
-  - *A PR-diff cooldown checker.* Replaced by the diff-free check above.
-  - *A lint rule for `registry.global-min-publish-age`.* The CI check enforces the outcome regardless of local configuration. The README recommends the setting so local `cargo update` does not produce a lockfile that fails CI, and warns that `resolver.incompatible-publish-age = "allow"` disables it.
+  - *A PR-diff cooldown checker and a lockfile age check.* Both dropped in favour of Dependabot's cooldown, consistent with npm, Python, and Go. A manual `cargo update` or a Renovate bump inside the window is a known gap, shared with the other ecosystems.
+  - *A lint rule for `registry.global-min-publish-age`.* The README recommends the setting so a local `cargo update` respects the same delay, and warns that `resolver.incompatible-publish-age = "allow"` disables it.
 - **Dropped:** flagging a dependency that newly has a `build.rs`. Too many legitimate crates have one for the signal to mean anything.
 
 ### Dependency pins
@@ -209,7 +210,7 @@ Teams already on cargo-vet lose nothing: its unsigned Trusted Publishing check a
 
 ### Publish-job hygiene
 
-`actions/publish-crate` is the paved path, and the safest publish job is one that only calls it. One lint rule guards hand-rolled jobs — **WL008 (error):** a job that mints a crates.io token (`crates-io-auth-action`, or a `CARGO_REGISTRY_TOKEN` secret) also compiles (`cargo build`, `test`, `clippy`, or `cargo publish` without `--no-verify`) or restores a Cargo cache. wrangle-lint's scope becomes supply-chain configuration generally rather than Dependabot configuration, so its SPEC's Scope section changes with it.
+`actions/publish-crate` is the paved path, and the safest publish job is one that only calls it. One lint rule guards hand-rolled jobs — **WL008 (error):** a job that holds a crates.io token (`crates-io-auth-action`, a registry-token `env`, `cargo login`, or a non-dry-run `cargo publish`) also runs a cargo command that may compile (anything outside a short non-compiling allowlist, including `cargo publish` / `cargo package` without `--no-verify`) or restores a Cargo cache. wrangle-lint's scope becomes supply-chain configuration generally rather than Dependabot configuration, so its SPEC's Scope section changes with it.
 
 ## What wrangle adds
 
@@ -221,8 +222,9 @@ Teams already on cargo-vet lose nothing: its unsigned Trusted Publishing check a
 | Build-time code stealing the publish credential | Short-lived tokens, but a verifying `cargo publish` compiles dependencies while the token is live. | The build job, which runs dependency code, has no credentials to steal. The publish job, which holds the credential, runs no dependency code. WL008 flags jobs that mix the two. |
 | Tampering between build and publish | None. | VSA verification, then digest equality before and after upload. |
 | Poisoned build cache | Extracted sources and `target/` are trusted on reuse. | No caches on release builds. |
-| Freshly published malicious version | `min-publish-age`, opt-in and local. | The "too new" check in CI. |
-| A dependency pulled from a git repo or another registry instead of crates.io, for example added quietly in a PR | `Cargo.lock` records each package's source, but Cargo builds from any source the manifest names. | The "foreign source" check fails when a locked package comes from anywhere but crates.io and isn't allowlisted. Such sources skip crates.io's malware removal, and they have no publish time or lockfile checksum, so the "too new" check and pins can't cover them. |
+| Freshly published malicious version | `min-publish-age`, opt-in and local. | WL005 and WL007 require a Dependabot cooldown for `cargo`; lockfiles wrangle generates use `min-publish-age`. |
+| A lockfile whose checksums are not crates.io's, because it was resolved against a replaced source (`[source.crates-io] replace-with`) or edited by hand | Cargo checks each download against the lockfile, not the lockfile against crates.io. | The "checksum mismatch" check compares every locked checksum with the crates.io index. |
+| A dependency pulled from a git repo or another registry instead of crates.io, for example added quietly in a PR | `Cargo.lock` records each package's source, but Cargo builds from any source the manifest names. | The "foreign source" check fails when a locked package comes from anywhere but crates.io and isn't allowlisted. Such sources skip crates.io's malware removal, and they have no lockfile checksum, so pins can't cover them. |
 | Tampered or off-CI release binaries | Nothing for release assets. Trusted Publishing covers crates.io uploads only, and cargo-binstall checks only opt-in minisign signatures. | L3 provenance and a VSA per archive, naming its download URL. A consumer who verifies finds no valid VSA for a swapped or off-CI archive and rejects it. Anyone with write access can still upload such an archive; verification is the control. |
 | Shipped binaries with unknown linked crates | `cargo auditable`, opt-in. | On by default, plus an SBOM. |
 
@@ -339,7 +341,6 @@ macOS profile:
 - **System prerequisites.** The breakage sample ran with `protoc`, `cmake`, `libclang`, and OpenSSL headers preinstalled, so it does not measure how often adopters need a setup step.
 - **Windows targets.** `cargo auditable build` works on `windows-2025`, but wrangle's helper scripts are untested there (one experiment already tripped on `GITHUB_PATH` needing a Windows-style path). Windows stays out of the documented target list until the fixture proves it.
 - **`requiredLevels` in CEL.** Unproven until a policy test exists.
-- **crates.io API rate policy.** The one-request-per-second figure comes from a summary of [crates.io/data-access](https://crates.io/data-access), not the page itself; confirm before sizing the publishing-regression check.
 - **Sandbox on self-hosted runners.** The wrapper assumes passwordless `sudo`. Without it the job fails closed and the adopter must opt out.
 
 ## Evidence

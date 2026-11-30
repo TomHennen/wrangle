@@ -50,6 +50,7 @@ JSON
     [ "$(tool_image_tag osv)" = "wrangle-osv:test" ]
     [ "$(tool_image_tag attest-toolbox)" = "wrangle-attest-toolbox:test" ]
     [ "$(tool_image_tag wrangle-lint)" = "wrangle-lint:test" ]
+    [ "$(tool_image_tag cargo-lock-check)" = "wrangle-cargo-lock-check:test" ]
 }
 
 @test "real catalog: selection is non-empty and covers exactly the tool Dockerfiles" {
