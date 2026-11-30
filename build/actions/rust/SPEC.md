@@ -1,6 +1,6 @@
 # Wrangle Rust Build Types
 
-**Status:** The `crate` type's build and publish path and the `rustbin` type are implemented ([README](README.md)); the consumer-side checks (`cargo-lock-check`, dependency pins, WL007, WL008) are not. The rest is Phase 1 ecosystem research per [`docs/HOW_TO_ADD_A_BUILD_TYPE.md`](../../../docs/HOW_TO_ADD_A_BUILD_TYPE.md). The load-bearing ecosystem claims were checked against upstream source and on GitHub-hosted runners; the runs are linked under [Evidence](#evidence). Claims not yet proven are listed under [Open questions](#open-questions).
+**Status:** The `crate` type's build and publish path is implemented ([README](README.md)) and has published a test crate to crates.io end to end ([Evidence](#evidence)); the `rustbin` type is implemented too. The consumer-side checks (`cargo-lock-check`, dependency pins, WL007, WL008) are not. The rest is Phase 1 ecosystem research per [`docs/HOW_TO_ADD_A_BUILD_TYPE.md`](../../../docs/HOW_TO_ADD_A_BUILD_TYPE.md). The load-bearing ecosystem claims were checked against upstream source and on GitHub-hosted runners; the runs are linked under [Evidence](#evidence). Claims not yet proven are listed under [Open questions](#open-questions).
 
 ## Overview
 
@@ -117,18 +117,18 @@ Details that differ from python:
 
 ### Publishing to crates.io
 
-`cargo publish` always packages again and uploads what it just built; there is no flag to upload an existing `.crate` ([rust-lang/cargo#12747](https://github.com/rust-lang/cargo/issues/12747)). Packaging is byte-deterministic, so the publish step repackages and checks the digest on both sides of the upload. A composite, `actions/publish-crate`, runs in the adopter's publish job:
+`cargo publish` always packages again and uploads what it just built; there is no flag to upload an existing `.crate` ([rust-lang/cargo#12747](https://github.com/rust-lang/cargo/issues/12747)). Packaging is byte-deterministic, so the publish step repackages and checks the digest before the upload, then checks the index `cksum` after it. A composite, `actions/publish-crate`, runs in the adopter's publish job:
 
 1. Download the `.crate` to `$RUNNER_TEMP` (never into the checkout, where it would count as an untracked file) and verify it with `actions/verify-vsa`.
 2. Check out the built commit and select the toolchain version the build job recorded. If the repo commits no `Cargo.lock`, extract the one embedded in the verified `.crate`; Cargo then adds the entries of any other workspace members, under the same cooldown.
 3. **Pre-check, before any credential exists:** `cargo package --no-verify --locked` must reproduce the verified digest.
-4. `rust-lang/crates-io-auth-action` exchanges the OIDC token for a 30-minute crates.io token, revoked in its post step.
+4. Look the version up in the sparse index. Already there with the verified digest: stop here, successfully, with no token and no upload, so a re-run is safe. Already there with another digest: fail. Otherwise `rust-lang/crates-io-auth-action` exchanges the OIDC token for a 30-minute crates.io token, revoked in its post step.
 5. `cargo publish --no-verify --locked`.
-6. **Gate:** the `.crate` that `cargo publish` wrote to `target/package/` and the version's `cksum` in the sparse index must both equal the verified digest.
+6. **Gate:** the version's `cksum` in the sparse index must equal the verified digest, retried while the index catches up. There is no local file to compare: measured on Cargo 1.100 ([Evidence](#evidence)), `cargo publish` keeps its tarball only in undocumented temp directories (`target/package/tmp-crate/`, `tmp-registry/`), not at `target/package/<name>-<version>.crate`.
 
 Nothing in this job compiles: `--no-verify` skips the build, so no dependency code runs while the token is live. Steps 2, 3 and 5 still read the registry index.
 
-Step 6 is the binding check, and it runs after the upload. A mismatch cannot be undone — the version number is spent — so the step fails loudly and tells the owner to yank. The Trusted Publishing token is publish-only, so yanking takes the owner's own credentials. Consumers who pin the crate (below) reject the version regardless, because the published digest has no VSA. Given step 3 passed seconds earlier in the same checkout, a mismatch means Cargo itself behaved non-deterministically.
+Step 6 is the binding check, and it runs after the upload. A mismatch cannot be undone — the version number is spent — so the step fails loudly and tells the owner to yank. If the index never lists the version or cannot be read, the step fails without saying to yank: the upload may have succeeded, and a re-run settles it through step 4. The Trusted Publishing token is publish-only, so yanking takes the owner's own credentials. Consumers who pin the crate (below) reject the version regardless, because the published digest has no VSA. Given step 3 passed seconds earlier in the same checkout, a mismatch means Cargo itself behaved non-deterministically.
 
 **Alternative considered: upload the verified bytes directly** through crates.io's publish endpoint. It is correct by construction, but it means reimplementing the metadata JSON Cargo derives from the manifest and tracking Cargo's changes to it. Revisit if Cargo gains a prebuilt-upload flag or if step 6 ever fires.
 
@@ -311,7 +311,7 @@ What none of them do, and wrangle adds: a check that the published bytes are the
   - `crate/` — a library whose `build.rs` runs during the verifying build;
   - `rustbin/` — one binary, two targets;
   - a two-job determinism check that guards the repackaging assumption against Cargo upgrades.
-- **Showcase:** a real crate published to crates.io on tag pushes. The first version is published by hand.
+- **Showcase:** a real crate published to crates.io on tag pushes; not yet written. The first version is published by hand, as it was for the playground's [`wrangle-test-fixture`](https://crates.io/crates/wrangle-test-fixture).
 - **Docs in the same PRs:** `build/README.md`, `gh_workflow_examples/README.md`, the build-type table in `docs/SPEC.md`, the resourceUri table in `docs/verifying_artifacts.md`, `docs/threat_coverage.md`.
 
 ## Future work: build sandbox
@@ -363,7 +363,7 @@ macOS profile:
 
 ## Evidence
 
-Runs in [`TomHennen/wrangle-agent-playground`](https://github.com/TomHennen/wrangle-agent-playground), 2026-11-27:
+Runs in [`TomHennen/wrangle-agent-playground`](https://github.com/TomHennen/wrangle-agent-playground), 2026-11-27 to 2026-11-30:
 
 | Question | Result | Run |
 |---|---|---|
@@ -374,6 +374,8 @@ Runs in [`TomHennen/wrangle-agent-playground`](https://github.com/TomHennen/wran
 | How many real projects break under the sandbox? | Build: 4 of 45, all downloading build scripts. Test runs: about one in ten of the rest. `cargo package --offline`: 7 of 15 libraries, sandbox or not. | [46014779336](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46014779336), branch `exp/rust-breakage` |
 | Can a workflow read another public repo's attestations? | Yes, with the default token or none. | [46004392882](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46004392882), branch `exp/rust-attest` |
 | Does `rustbin` release four native targets end to end, and do consumers reject a changed byte, another archive's URL, and another tag's URL? Do two calls on one path share a run and a release? Is a branch push that counts as a release event left unattested? Do the helper scripts run on `windows-2025`? | Yes; yes, all three; yes; yes; no — `lib/download_verify.sh` fails there. | [46262731559](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46262731559) (tag), [46262731288](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46262731288) (branch), [46234125490](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46234125490) (Windows), branch `exp/rust-bin-e2e` (2026-11-29) |
+| Does `cargo publish` leave `target/package/<name>-<version>.crate` to compare after a real upload? | No. The upload was correct, and the gate that looked for that file failed. | [46325616582](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46325616582), branch `exp/rust-crate-publish` |
+| Does the publish path work end to end against crates.io? | Yes: Trusted Publishing upload, index `cksum` equal to the attested digest, a consumer's `Cargo.lock` checksum verified against the attestation, and a second publish skipped with no token. | [46326800731](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46326800731), branch `exp/rust-crate-publish` |
 
 Upstream sources:
 

@@ -21,6 +21,8 @@ setup() {
     export REF="0123456789abcdef0123456789abcdef01234567"
     export CARGO_TERM_COLOR=never
     export WRANGLE_INDEX_ATTEMPTS=1 WRANGLE_INDEX_DELAY=0
+    export GITHUB_OUTPUT="$BATS_TEST_TMPDIR/github_output"
+    : > "$GITHUB_OUTPUT"
 }
 
 # A committed-lockfile fixture, its .crate "built and verified" into DIST_DIR,
@@ -133,37 +135,82 @@ write_index() {
     [ "$status" -eq 0 ]
 }
 
+# --- already published ---
+
+@test "publish-crate: a version crates.io does not list yet proceeds to the upload" {
+    build_and_clone
+    cd "$CHECKOUT"
+    write_index "$DIGEST"
+    sed -i '/"vers":"0.1.0"/d' "$BATS_TEST_TMPDIR/index/wr/-f/wr-fixture"
+    run "$SCRIPT" published
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"not on crates.io yet"* ]]
+    grep -qx 'already-published=false' "$GITHUB_OUTPUT"
+}
+
+@test "publish-crate: a version already on crates.io with the verified digest skips the token and the upload" {
+    build_and_clone
+    cd "$CHECKOUT"
+    write_index "$DIGEST"
+    run "$SCRIPT" published
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"already on crates.io with the verified digest"* ]]
+    [[ "$output" != *"YANKED"* ]]
+    grep -qx 'already-published=true' "$GITHUB_OUTPUT"
+    run grep -A2 -F 'uses: rust-lang/crates-io-auth-action@' "$ACTION"
+    [[ "$output" == *"steps.index.outputs.already-published != 'true'"* ]]
+    run grep -A2 -F 'id: publish' "$ACTION"
+    [[ "$output" == *"steps.index.outputs.already-published != 'true'"* ]]
+}
+
+@test "publish-crate: an already-published version that is yanked says so and still skips the upload" {
+    build_and_clone
+    cd "$CHECKOUT"
+    write_index "$DIGEST"
+    sed -i 's/"vers":"0.1.0",/"vers":"0.1.0","yanked":true,/' "$BATS_TEST_TMPDIR/index/wr/-f/wr-fixture"
+    run "$SCRIPT" published
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"wr-fixture@0.1.0 is YANKED"* ]]
+    grep -qx 'already-published=true' "$GITHUB_OUTPUT"
+}
+
+@test "publish-crate: a version already on crates.io with another digest fails before any token" {
+    build_and_clone
+    cd "$CHECKOUT"
+    write_index "$(printf '%064d' 1)"
+    run "$SCRIPT" published
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"already serves wr-fixture@0.1.0"* ]]
+    [[ "$output" == *"Nothing was uploaded."* ]]
+    [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "publish-crate: an unreadable index stops the publish" {
+    build_and_clone
+    cd "$CHECKOUT"
+    export WRANGLE_CRATES_INDEX="file://$BATS_TEST_TMPDIR/no-such-index"
+    run "$SCRIPT" published
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"cannot read the crates.io index"* ]]
+}
+
 # --- post-upload gate ---
 
-@test "publish-crate: gate passes when the uploaded .crate and the index cksum equal the verified digest" {
+# cargo publish never writes target/package/<name>-<version>.crate.
+@test "publish-crate: gate passes on what a real publish leaves: no .crate in target/package, the verified cksum in the index" {
     build_and_clone
     cd "$CHECKOUT"
     "$SCRIPT" precheck
+    rm target/package/wr-fixture-0.1.0.crate
     write_index "$DIGEST"
     run "$SCRIPT" gate
     [ "$status" -eq 0 ]
-    [[ "$output" == *"crates.io serves the verified digest"* ]]
+    [[ "$output" == *"crates.io serves the verified digest sha256:$DIGEST"* ]]
 }
 
-@test "publish-crate: gate does not accept the pre-check's .crate when cargo publish wrote none" {
+@test "publish-crate: gate says to yank only when crates.io records another cksum" {
     build_and_clone
     cd "$CHECKOUT"
-    "$SCRIPT" precheck
-    write_index "$DIGEST"
-    # Real cargo refuses to publish this before it repackages.
-    printf 'publish = false\n' >> Cargo.toml
-    run "$SCRIPT" publish
-    [ "$status" -ne 0 ]
-    git checkout -q Cargo.toml
-    run "$SCRIPT" gate
-    [ "$status" -ne 0 ]
-    [[ "$output" == *"cargo publish left no"* ]]
-}
-
-@test "publish-crate: gate fails loudly and says to yank when crates.io records another cksum" {
-    build_and_clone
-    cd "$CHECKOUT"
-    "$SCRIPT" precheck
     write_index "$(printf '%064d' 1)"
     run "$SCRIPT" gate
     [ "$status" -ne 0 ]
@@ -171,25 +218,37 @@ write_index() {
     [[ "$output" == *"cargo yank --version 0.1.0 wr-fixture"* ]]
 }
 
-@test "publish-crate: gate fails when the uploaded .crate differs from the verified one" {
+@test "publish-crate: gate does not say to yank when the version is not listed" {
     build_and_clone
     cd "$CHECKOUT"
-    "$SCRIPT" precheck
-    printf 'x' >> "$CHECKOUT/target/package/wr-fixture-0.1.0.crate"
     write_index "$DIGEST"
+    sed -i '/"vers":"0.1.0"/d' "$BATS_TEST_TMPDIR/index/wr/-f/wr-fixture"
     run "$SCRIPT" gate
     [ "$status" -ne 0 ]
-    [[ "$output" == *"cargo publish uploaded"* ]]
+    [[ "$output" == *"could not confirm wr-fixture@0.1.0"* ]]
+    [[ "$output" == *"The upload may have succeeded"* ]]
+    [[ "$output" != *"cargo yank"* ]]
 }
 
-@test "publish-crate: gate fails when the version never appears in the index" {
+@test "publish-crate: gate does not say to yank when the index cannot be read" {
     build_and_clone
     cd "$CHECKOUT"
-    "$SCRIPT" precheck
     export WRANGLE_CRATES_INDEX="file://$BATS_TEST_TMPDIR/no-such-index"
     run "$SCRIPT" gate
     [ "$status" -ne 0 ]
-    [[ "$output" == *"not in the crates.io index"* ]]
+    [[ "$output" == *"could not confirm wr-fixture@0.1.0"* ]]
+    [[ "$output" != *"cargo yank"* ]]
+}
+
+@test "publish-crate: gate retries until the index lists the version" {
+    build_and_clone
+    cd "$CHECKOUT"
+    write_index "$DIGEST"
+    entry="$BATS_TEST_TMPDIR/index/wr/-f/wr-fixture"
+    mv "$entry" "$entry.later"
+    ( sleep 2; mv "$entry.later" "$entry" ) &
+    WRANGLE_INDEX_ATTEMPTS=10 WRANGLE_INDEX_DELAY=1 run "$SCRIPT" gate
+    [ "$status" -eq 0 ]
 }
 
 @test "publish-crate: index_path follows the sparse-index layout" {
@@ -206,16 +265,18 @@ write_index() {
 @test "publish-crate: no token is requested until verify-vsa and the pre-check have run" {
     vsa="$(grep -n 'uses: \$/actions/verify-vsa' "$ACTION" | cut -d: -f1)"
     precheck="$(grep -n 'publish_crate.sh" precheck' "$ACTION" | cut -d: -f1)"
+    index="$(grep -n 'publish_crate.sh" published' "$ACTION" | cut -d: -f1)"
     auth="$(grep -n 'uses: rust-lang/crates-io-auth-action@' "$ACTION" | cut -d: -f1)"
-    publish="$(grep -n 'publish_crate.sh" publish' "$ACTION" | cut -d: -f1)"
+    publish="$(grep -n 'publish_crate.sh" publish$' "$ACTION" | cut -d: -f1)"
     [ "$vsa" -lt "$precheck" ]
-    [ "$precheck" -lt "$auth" ]
+    [ "$precheck" -lt "$index" ]
+    [ "$index" -lt "$auth" ]
     [ "$auth" -lt "$publish" ]
 }
 
 @test "publish-crate: dry-run skips the token, the publish, and the gate" {
     run grep -c "inputs.dry-run != 'true'" "$ACTION"
-    [ "$output" = "3" ]
+    [ "$output" = "4" ]
     run grep -A2 -F 'uses: rust-lang/crates-io-auth-action@' "$ACTION"
     [[ "$output" == *"if: inputs.dry-run != 'true'"* ]]
 }
@@ -223,7 +284,7 @@ write_index() {
 @test "publish-crate: the token reaches only the cargo publish step, which does not compile" {
     run grep -c 'steps.auth.outputs.token' "$ACTION"
     [ "$output" = "1" ]
-    run grep -B14 -F 'publish_crate.sh" publish' "$ACTION"
+    run grep -B14 'publish_crate.sh" publish$' "$ACTION"
     [[ "$output" == *'CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}'* ]]
     grep -q 'cargo publish --no-verify --locked' "$SCRIPT"
 }

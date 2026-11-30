@@ -4,9 +4,10 @@ description: >
   prove the published bytes are the built bytes. Verifies the built .crate
   against wrangle's signed VSA, repackages the same commit with the same
   Cargo version and requires the identical digest before any token exists,
-  publishes with `cargo publish --no-verify --locked`, then requires both the
-  uploaded .crate and the crates.io index checksum to equal the verified
-  digest. Nothing in this job compiles. Call it from the publish job of the
+  publishes with `cargo publish --no-verify --locked`, then requires the
+  crates.io index checksum to equal the verified digest. A version crates.io
+  already serves with that digest is not uploaded again and needs no token.
+  Nothing in this job compiles. Call it from the publish job of the
   workflow crates.io trusts, with `id-token: write` and `contents: read`.
 
 inputs:
@@ -100,13 +101,29 @@ runs:
         "${{ github.action_path }}/../../lib/stop_commands_guard.sh" run \
           "${{ github.action_path }}/publish_crate.sh" precheck
 
+    - name: Check whether crates.io already serves this version
+      id: index
+      if: inputs.dry-run != 'true'
+      shell: bash
+      env:
+        RESOURCE_URI: ${{ inputs.resource-uri }}
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        INPUT_PATH: ${{ inputs.path }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        REF: ${{ inputs.ref }}
+        DIST_DIR: ${{ runner.temp }}/wrangle-crate
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/publish_crate.sh" published
+
     - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       id: auth
-      if: inputs.dry-run != 'true'
+      if: inputs.dry-run != 'true' && steps.index.outputs.already-published != 'true'
 
     - name: Publish to crates.io
       id: publish
-      if: inputs.dry-run != 'true'
+      if: inputs.dry-run != 'true' && steps.index.outputs.already-published != 'true'
       shell: bash
       env:
         RESOURCE_URI: ${{ inputs.resource-uri }}
