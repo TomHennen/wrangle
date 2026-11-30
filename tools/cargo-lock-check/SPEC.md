@@ -98,4 +98,8 @@ version missing from the API's 25 most recent releases is a tool error
 - CLC007 needs no API request, so the lookup budget never skips it. It
   cannot run for a version the index does not list; that is CLC006.
 - An index entry without a SHA-256 `cksum` is a tool error.
+- Any `checksum` key under `[metadata]` is a CLC007 for the file. Cargo
+  discards every checksum in a current-format lockfile that has one, and the
+  tool does not read them, so a lockfile still in Cargo's original format
+  (before format 2) must be regenerated.
 - Rule ids CLC002 and CLC005 are retired and not reused.

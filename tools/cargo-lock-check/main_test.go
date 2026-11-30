@@ -95,6 +95,9 @@ var recordedSums = map[string]string{
 	"bytesize@2.7.0": "7354288c522e7e980fafd2075d63d1285794c3a6a16cdd492f189ea406e5f18b",
 }
 
+const metadataSum = "[metadata]\n\"checksum cfg-if 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)\" = " +
+	"\"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"\n"
+
 const zeroSum = "0000000000000000000000000000000000000000000000000000000000000000"
 
 // pkg writes a lock entry; a recorded crates.io version gets its real checksum.
@@ -196,9 +199,18 @@ func TestChecks(t *testing.T) {
 		{name: "checksum mismatch is not exemptable", now: "2026-11-28T00:00:00Z",
 			lock:   lock(pkgSum("cfg-if", "1.0.0", crates, zeroSum)),
 			config: `{"exemptions": [{"package": "cfg-if@1.0.0", "justification": "x"}]}`, want: "CLC007"},
-		{name: "format-1 lockfile keeps checksums under [metadata]", now: "2026-11-28T00:00:00Z",
-			lock: "[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\n" + crates + "\n\n[metadata]\n" +
-				"\"checksum cfg-if 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)\" = \"" + recordedSums["cfg-if@1.0.0"] + "\"\n"},
+		{name: "correct checksums plus a stray [metadata] checksum key", now: "2026-11-28T00:00:00Z",
+			lock: lock(pkg("cfg-if", "1.0.0", crates)) + "\n[metadata]\n" +
+				"\"checksum other 9.9.9 (registry+https://github.com/rust-lang/crates.io-index)\" = \"" + zeroSum + "\"\n",
+			want: "CLC007"},
+		{name: "checksum only under [metadata], with a version marker", now: "2026-11-28T00:00:00Z",
+			lock: lock(pkgSum("cfg-if", "1.0.0", crates, "")) + "\n" + metadataSum,
+			want: "CLC007"},
+		{name: "format-1 lockfile is reported once, not per package", now: "2026-11-28T00:00:00Z",
+			lock: pkgSum("cfg-if", "1.0.0", crates, "") + "\n" + metadataSum,
+			want: "CLC007"},
+		{name: "[metadata] without checksum keys is ignored", now: "2026-11-28T00:00:00Z",
+			lock: lock(pkg("cfg-if", "1.0.0", crates)) + "\n[metadata]\nnote = \"x\"\n"},
 		{name: "version absent from the index", now: "2026-08-05T00:00:00Z",
 			lock: lock(pkg("bytesize", "99.0.0", crates)), want: "CLC006"},
 		{name: "crate absent from the index", now: "2026-08-05T00:00:00Z",

@@ -130,18 +130,23 @@ type lockPackage struct {
 
 var packageHeaderRe = regexp.MustCompile(`^\s*\[\[package\]\]\s*(#.*)?$`)
 
-func parseLock(path string) ([]lockPackage, error) {
+// parseLock also reports whether `[metadata]` holds checksum keys, which make
+// Cargo discard every checksum in a lockfile of format 2 or later.
+func parseLock(path string) ([]lockPackage, bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var doc struct {
-		Package []lockPackage `toml:"package"`
-		// Lockfiles older than format 2 keep checksums here.
-		Metadata map[string]string `toml:"metadata"`
+		Package  []lockPackage  `toml:"package"`
+		Metadata map[string]any `toml:"metadata"`
 	}
 	if err := toml.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, false, fmt.Errorf("%s: %w", path, err)
+	}
+	metadataSums := false
+	for key := range doc.Metadata {
+		metadataSums = metadataSums || strings.HasPrefix(key, "checksum ")
 	}
 	// The decoder keeps no positions; the Nth header line is the Nth package.
 	var lines []int
@@ -155,15 +160,11 @@ func parseLock(path string) ([]lockPackage, error) {
 		if len(lines) == len(doc.Package) {
 			doc.Package[i].line = lines[i]
 		}
-		p := &doc.Package[i]
-		if p.Name == "" || p.Version == "" {
-			return nil, fmt.Errorf("%s: package entry %d has no name or version", path, i+1)
-		}
-		if p.Checksum == "" {
-			p.Checksum = doc.Metadata[fmt.Sprintf("checksum %s %s (%s)", p.Name, p.Version, p.Source)]
+		if doc.Package[i].Name == "" || doc.Package[i].Version == "" {
+			return nil, false, fmt.Errorf("%s: package entry %d has no name or version", path, i+1)
 		}
 	}
-	return doc.Package, nil
+	return doc.Package, metadataSums, nil
 }
 
 // findLocks returns src-relative slash paths of every Cargo.lock, and of the
@@ -233,13 +234,22 @@ func (c *checker) check(srcDir string) ([]finding, error) {
 		uri string
 		pkg lockPackage
 	}
+	metadataSums := map[string]bool{}
 	var registryPkgs []located
 	var findings []finding
 	names := map[string]bool{}
 	for _, uri := range locks {
-		pkgs, err := parseLock(filepath.Join(srcDir, filepath.FromSlash(uri)))
+		pkgs, stale, err := parseLock(filepath.Join(srcDir, filepath.FromSlash(uri)))
 		if err != nil {
 			return nil, err
+		}
+		if stale {
+			metadataSums[uri] = true
+			findings = append(findings, finding{"CLC007", uri, 1, "This lockfile has `checksum` " +
+				"keys under `[metadata]`, the form Cargo wrote before lockfile format 2. Cargo " +
+				"discards every checksum in a current-format lockfile that has one and accepts " +
+				"what the configured source serves, so they are not checked here. Regenerate " +
+				"the lockfile with a current Cargo against crates.io."})
 		}
 		for _, p := range pkgs {
 			switch {
@@ -278,6 +288,7 @@ func (c *checker) check(srcDir string) ([]finding, error) {
 		// Not exemptable: nothing legitimate changes a crates.io checksum.
 		switch {
 		case !ok:
+		case p.Checksum == "" && metadataSums[lp.uri]:
 		case p.Checksum == "":
 			findings = append(findings, finding{"CLC007", lp.uri, p.line, fmt.Sprintf(
 				"%s %s is locked to crates.io with no `checksum`, so Cargo would accept any "+
