@@ -131,7 +131,7 @@ write_body() {
         tar -xzOf "$crate" "$(crate_name)-$(crate_version)/$readme_file" > "$work/readme" 2>/dev/null \
             || printf 'No %s in the crate; publishing without a README.\n' "$readme_file"
     fi
-    jq -jn --arg name "$(crate_name)" --arg vers "$(crate_version)" \
+    jq -cjn --arg name "$(crate_name)" --arg vers "$(crate_version)" \
         --arg readme_file "$readme_file" --rawfile readme "$work/readme" \
         '{name: $name, vers: $vers, readme: $readme, readme_file: $readme_file}' > "$work/json"
     {
