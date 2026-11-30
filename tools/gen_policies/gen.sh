@@ -18,7 +18,7 @@ OUT_DIR="${1:-$REPO_ROOT/policies}"
 TEMPLATE="$SCRIPT_DIR/policy.hjson.in"
 SCORECARD="$SCRIPT_DIR/scorecard-tenet.hjson.in"
 
-ECOS=(go npm python container crate)
+ECOS=(go npm python container crate rustbin)
 
 # emit <tier> <eco>: substitute the eco/tier tokens, splice the scorecard tenet
 # for strict, and write policies/wrangle-<tier>-<eco>-v1.hjson.

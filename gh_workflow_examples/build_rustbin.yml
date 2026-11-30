@@ -1,0 +1,30 @@
+# Copy this file to your repo at .github/workflows/build_rustbin.yml
+#
+# Builds your Rust binary for each target, attests the archives, and attaches
+# them to the tag's GitHub Release. Commit your Cargo.lock first — the build
+# fails without one. Details: build/actions/rust/README.md.
+name: Rust Binary Build
+
+on:
+  push:
+    tags: ["v*"]       # release on version tags
+  pull_request:
+    branches: ["**"]   # build + test on PRs (no release)
+  workflow_dispatch:
+
+jobs:
+  build:
+    # Maximum the caller grants; wrangle's internal jobs each drop to the subset they actually need.
+    permissions:
+      contents: write   # wrangle attaches the archives and their signed bundles to the tag's GitHub Release
+      id-token: write   # OIDC for Sigstore signing
+      attestations: write   # wrangle's attest job writes GitHub-issued SLSA provenance
+      actions: read  # source scan: Scorecard reads the Actions API
+      security-events: write  # source-scan SARIF -> Security tab
+    uses: TomHennen/wrangle/.github/workflows/build_and_publish_rustbin.yml@v0.4.2 # zizmor: ignore[unpinned-uses] - immutable
+    with:
+      path: "."
+      # One archive per target, each built on its own GitHub-hosted runner.
+      targets: x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin
+      # package: my-cli                 # optional: one member of a workspace
+      # bin: my-cli                     # optional: needed when the package has several binaries

@@ -10,7 +10,7 @@ setup() {
     GEN_DIR="$BATS_TEST_DIRNAME"
     REPO_ROOT="$(cd "$GEN_DIR/../.." && pwd)"
     POLICIES_DIR="$REPO_ROOT/policies"
-    ECOS=(go npm python container crate)
+    ECOS=(go npm python container crate rustbin)
 }
 
 @test "gen_policies: committed PolicySets match the generator output (no drift)" {

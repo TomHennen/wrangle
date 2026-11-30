@@ -93,7 +93,7 @@ setup() {
     # The standalone callers (check_source_change, build_shell) must NOT pass
     # retention-days; the build workflows that fold scan into metadata must.
     local wf_dir="$ACTION_DIR/../../.github/workflows"
-    for t in go npm python crate container; do
+    for t in go npm python crate rustbin container; do
         run grep -F 'retention-days: 1' "$wf_dir/build_and_publish_$t.yml"
         [ "$status" -eq 0 ]
     done

@@ -39,6 +39,7 @@ main() {
         printf 'dist=%s\n' "$(artifact_name "${type}-dist" "$shortname")"
         printf 'scan=%s\n' "$(artifact_name "internal-${type}-scan" "$shortname")"
         printf 'checks=%s\n' "$(artifact_name "internal-${type}-checks" "$shortname")"
+        printf 'checksums=%s.txt\n' "$(artifact_name "${type}-checksums" "$shortname")"
         printf 'metadata=%s\n' "$(artifact_name "${type}-metadata" "$shortname")"
         printf 'metadata-pre=%s\n' "$(artifact_name "internal-${type}-premeta" "$shortname")"
         printf 'bundles=%s\n' "$(artifact_name "internal-${type}-bundles" "$shortname")"

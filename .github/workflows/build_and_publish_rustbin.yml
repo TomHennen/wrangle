@@ -1,0 +1,341 @@
+name: "Build, test, and release Rust binaries with best practices."
+
+# Build, attest, and release a Rust binary — reusable workflow.
+#
+# Builds one binary per target on its native GitHub-hosted runner with
+# `cargo auditable`, attests the archives (SLSA provenance + SBOM + scans,
+# plus one signed VSA per archive), and uploads the attested archives, their
+# checksums manifest, and .intoto.jsonl bundles to the GitHub Release for the tag.
+# wrangle creates the release if one doesn't exist yet. The job/permission
+# split is in build/actions/rust/SPEC.md.
+
+on:
+  workflow_call:
+    inputs:
+      path:
+        description: "Relative path to the directory holding the workspace Cargo.lock (the workspace root). The lockfile must be committed."
+        required: false
+        type: string
+        default: "."
+      package:
+        description: "Workspace member to build. Empty builds the workspace's single default member."
+        required: false
+        type: string
+        default: ""
+      bin:
+        description: "Binary target to build. Empty builds the package's only binary."
+        required: false
+        type: string
+        default: ""
+      targets:
+        description: |
+          Space-separated target triples to build. Each builds natively on a
+          GitHub-hosted runner wrangle picks (the table is
+          build/actions/rust/bin/targets.sh):
+            - x86_64-unknown-linux-gnu
+            - aarch64-unknown-linux-gnu
+            - aarch64-apple-darwin
+            - x86_64-apple-darwin
+        required: false
+        type: string
+        default: "x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin"
+      run-tests:
+        description: "Whether to run the checks job (cargo fmt --check, cargo test) before building"
+        required: false
+        type: boolean
+        default: true
+      run-fmt-check:
+        description: "Whether the checks job runs `cargo fmt --check`"
+        required: false
+        type: boolean
+        default: true
+      release-events:
+        description: |
+          Which events should trigger wrangle's release-time actions (SLSA
+          provenance, verification, publish). One of:
+            - tag-only (default): push to refs/tags/* only.
+            - non-pull-request: every event except pull_request*.
+            - main-and-tags: push to refs/heads/main or refs/tags/*.
+            - <comma-separated event_name list>: matches if github.event_name
+              is in the list. See actions/prep/release_gate.sh for full vocabulary.
+
+          wrangle attests and uploads archives only on TAG PUSHES (it
+          attaches to the tag's release, creating it if absent). A VSA names
+          its archive's release download URL, and only a tag has one, so on
+          any other release event the archives are built but not attested.
+        required: false
+        type: string
+        default: tag-only
+      ref:
+        description: |
+          Git ref to check out for the build. If empty (default), uses
+          the triggering commit SHA (github.sha).
+        required: false
+        type: string
+        default: ""
+      scan-tools:
+        description: |
+          Space-separated source-scan tools (suffix :info for
+          non-blocking). A load-bearing (:fail) finding blocks the
+          release. Empty string disables scanning.
+        required: false
+        type: string
+        default: "osv zizmor scorecard:info dependency-review wrangle-lint"
+      policy:
+        description: |
+          wrangle PolicySet the release is verified against (path under
+          policies/ or an ampel locator). Default wrangle-default-rustbin-v1
+          requires provenance + SBOM + clean osv/zizmor/wrangle-lint scans;
+          adopters who drop any of those from scan-tools must pass a lighter
+          policy (e.g. policies/wrangle-provenance-rustbin-v1.hjson).
+        required: false
+        type: string
+        default: policies/wrangle-default-rustbin-v1.hjson
+      attest-and-verify:
+        description: |
+          enabled (default): sign and verify SLSA provenance + a VSA for the
+          release. disabled: publish the release unattested (tests and scans
+          still gate it) — use on private repos, which can't attest (#600).
+        required: false
+        type: string
+        default: enabled
+    outputs:
+      version:
+        description: "The package version in the archive names"
+        value: ${{ jobs.build.outputs.version }}
+      resource-uri-prefix:
+        description: "The tag's release download URL without a file name; each archive's VSA resourceUri is this plus /<archive>. Empty when the run is not a tag push, where nothing is attested. Pipe into actions/verify-vsa's resource-uri-prefix input."
+        value: ${{ jobs.prep.outputs.resource-uri-prefix }}
+      dist-artifact-name:
+        description: "Name of the uploaded dist/ artifact (the archives + checksums.txt)"
+        value: ${{ jobs.prep.outputs.dist }}
+      checksums-asset-name:
+        description: "Name of the checksums manifest on the release: `rustbin-checksums[-<shortname>].txt`."
+        value: ${{ jobs.prep.outputs.checksums }}
+      metadata-artifact-name:
+        description: "Name of the unified metadata workflow artifact. Format: `rustbin-metadata[-<shortname>]`; the shortname joins the path, package, and bin inputs. Contents and layout: docs/metadata_layout.md."
+        value: ${{ jobs.prep.outputs.metadata }}
+      should-release:
+        description: |
+          "true" if the current event matches release-events; "false"
+          otherwise. Archives are attested and released only when this is
+          "true" and the run is a tag push, so gate a verify-vsa job on a
+          non-empty resource-uri-prefix as well.
+        value: ${{ jobs.prep.outputs.should-release }}
+
+jobs:
+  # MUST stay first under `jobs:`: prep's guard refuses unsafe triggers
+  # before any other job runs, and every job `needs: [prep]`. It also turns
+  # the targets input into the build matrix. docs/SPEC.md#trigger-model.
+  prep:
+    runs-on: ubuntu-latest
+    permissions: {}    # guard/gate/names/matrix read env only — no workspace, no API, no secrets
+    outputs:
+      should-release: ${{ steps.prep.outputs.should-release }}
+      # Only a tag has a release download URL for a VSA to name; a branch
+      # sharing a tag's name must never be attested under the tag's URL.
+      should-attest: ${{ steps.prep.outputs.should-attest == 'true' && github.ref_type == 'tag' }}
+      resource-uri-prefix: ${{ github.ref_type == 'tag' && format('https://github.com/{0}/releases/download/{1}', github.repository, github.ref_name) || '' }}
+      shortname: ${{ steps.targets.outputs.shortname }}
+      dist: ${{ steps.targets.outputs.dist }}
+      scan: ${{ steps.targets.outputs.scan }}
+      checksums: ${{ steps.targets.outputs.checksums }}
+      metadata: ${{ steps.targets.outputs.metadata }}
+      metadata-pre: ${{ steps.targets.outputs.metadata-pre }}
+      matrix: ${{ steps.targets.outputs.matrix }}
+      targets: ${{ steps.targets.outputs.targets }}
+    steps:
+      - uses: $/actions/prep
+        id: prep
+        with:
+          build-type: rustbin
+          path: ${{ inputs.path }}
+          release-events: ${{ inputs.release-events }}
+          attest-and-verify: ${{ inputs.attest-and-verify }}
+
+      - uses: $/build/actions/rust/bin/targets
+        id: targets
+        with:
+          targets: ${{ inputs.targets }}
+          path: ${{ inputs.path }}
+          package: ${{ inputs.package }}
+          bin: ${{ inputs.bin }}
+
+  # Source scan. A load-bearing (:fail) finding fails this job, which blocks
+  # the build on release events (see build.if).
+  scan:
+    needs: [prep]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: $/actions/scan
+        if: ${{ inputs.scan-tools != '' }}
+        with:
+          checkout: "true"
+          ref: ${{ inputs.ref || '' }}
+          tools: ${{ inputs.scan-tools }}
+          # The collect job folds this into the unified rustbin-metadata.
+          artifact-name: ${{ needs.prep.outputs.scan }}
+          retention-days: 1
+
+  # Tests and build scripts run arbitrary code, so this job holds contents: read only.
+  checks:
+    if: ${{ inputs.run-tests }}
+    needs: [prep]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || '' }}
+
+      - uses: $/build/actions/rust/checks
+        with:
+          path: ${{ inputs.path }}
+          package: ${{ inputs.package }}
+          run-fmt-check: ${{ inputs.run-fmt-check }}
+          # Cargo trusts extracted sources and target/ on reuse, so release
+          # builds run cache-free; PR builds produce no provenance.
+          cache: ${{ needs.prep.outputs.should-release == 'true' && 'disabled' || 'enabled' }}
+
+  # One cell per target, each on its native runner. The build runs dependency
+  # code, so the cells hold no credential. The explicit if: lets a skipped
+  # checks job (run-tests: false) through.
+  build:
+    needs: [prep, checks, scan]
+    if: >
+      always() && !cancelled() &&
+      needs.prep.result == 'success' &&
+      (needs.checks.result == 'success' || needs.checks.result == 'skipped') &&
+      (needs.scan.result == 'success' || needs.prep.outputs.should-release != 'true')
+    strategy:
+      matrix: ${{ fromJSON(needs.prep.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read    # minimal — no OIDC, no publish
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || '' }}
+
+      - uses: $/build/actions/rust/bin
+        id: build
+        with:
+          path: ${{ inputs.path }}
+          package: ${{ inputs.package }}
+          bin: ${{ inputs.bin }}
+          target: ${{ matrix.target }}
+          cache: ${{ needs.prep.outputs.should-release == 'true' && 'disabled' || 'enabled' }}
+
+  # The merge point a native-runner matrix needs before attest: archives into
+  # dist/, checksums.txt, and the SBOM. Runs no adopter code.
+  collect:
+    needs: [prep, build]
+    if: >
+      always() && !cancelled() &&
+      needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      # JSON array of dist filenames the verify job binds one VSA to each.
+      dist-files: ${{ steps.collect.outputs.dist-files }}
+    steps:
+      - uses: $/build/actions/rust/bin/collect
+        id: collect
+        with:
+          targets: ${{ needs.prep.outputs.targets }}
+          shortname: ${{ needs.prep.outputs.shortname }}
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ needs.prep.outputs.dist }}
+          path: dist/
+          if-no-files-found: error
+
+      # Fold the untrusted scan job's output into the metadata dir as inert data.
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: ${{ inputs.scan-tools != '' }}
+        continue-on-error: true   # scan upload is best-effort (continue-on-error in the scan job)
+        with:
+          name: ${{ needs.prep.outputs.scan }}
+          path: ${{ steps.collect.outputs.metadata-dir }}/scan/
+
+      # On an attested release the verify job appends the signed bundle and owns
+      # the final metadata upload; otherwise this sbom + scan/ is the final artifact.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ needs.prep.outputs.should-attest == 'true' && needs.prep.outputs.metadata-pre || needs.prep.outputs.metadata }}
+          path: ${{ steps.collect.outputs.metadata-dir }}/
+          if-no-files-found: error
+
+  # SLSA L3 build provenance over the archives via GitHub's attestation API,
+  # naming THIS reusable workflow as builder.id, plus the signed SBOM + scan
+  # metadata. The always() form keeps a skipped checks job from skipping it.
+  attest:
+    if: >
+      always() && !cancelled() &&
+      needs.prep.outputs.should-attest == 'true' &&
+      needs.collect.result == 'success'
+    needs: [prep, collect]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write       # OIDC for Sigstore keyless signing
+      attestations: write   # write the attestation to GitHub's store
+      contents: read        # download-artifact reads the same-run dist
+    steps:
+      - uses: $/actions/attest_provenance
+        with:
+          build-type: rustbin
+          shortname: ${{ needs.prep.outputs.shortname }}
+          subject-checksums: dist/checksums.txt
+
+  # Evaluate the policy and emit one signed VSA per archive, each naming that
+  # archive's release download URL. A FAILED policy fails the step and blocks
+  # the publish job.
+  verify:
+    if: >
+      always() && !cancelled() &&
+      needs.prep.outputs.should-attest == 'true' &&
+      needs.attest.result == 'success'
+    needs: [prep, collect, attest]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write       # wrangle-attest keyless-signs each VSA via this workflow's OIDC identity
+      attestations: write   # post each VSA to the GitHub attestation store
+    steps:
+      - uses: $/actions/verify_release
+        with:
+          build-type: rustbin
+          shortname: ${{ needs.prep.outputs.shortname }}
+          dist-files: ${{ needs.collect.outputs.dist-files }}
+          policy: ${{ inputs.policy }}
+          context: buildPoint:git+https://github.com/${{ github.repository }}
+          resource-uri-prefix: ${{ needs.prep.outputs.resource-uri-prefix }}
+
+  # Least-privileged publish: sole contents:write job, no signing scopes, no
+  # adopter code. Uploads only the attested set.
+  publish:
+    if: >
+      always() && !cancelled() &&
+      needs.prep.outputs.should-release == 'true' &&
+      needs.collect.result == 'success' &&
+      (needs.prep.outputs.should-attest != 'true' || needs.verify.result == 'success')
+    needs: [prep, collect, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the release if absent and upload the asset set
+    steps:
+      - uses: $/actions/publish_release
+        with:
+          build-type: rustbin
+          shortname: ${{ needs.prep.outputs.shortname }}
+          attest-and-verify: ${{ inputs.attest-and-verify }}

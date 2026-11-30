@@ -1,0 +1,107 @@
+name: Wrangle Rust Binary Build
+description: |
+  Build one release binary for one target on its native runner with
+  `cargo auditable`, which embeds the linked dependency list in the binary,
+  and archive it as `<bin>-<version>-<target>.tar.gz`. The build runs
+  dependency code (build scripts, proc macros), so call this from a job
+  holding only `contents: read`. Checksums, the SBOM, provenance, and
+  publishing live in the reusable workflow's later jobs.
+
+inputs:
+  path:
+    description: "Relative path to the directory holding the workspace Cargo.lock"
+    required: false
+    default: "."
+  package:
+    description: "Workspace member to build. Empty builds the workspace's single default member."
+    required: false
+    default: ""
+  bin:
+    description: "Binary target to build. Empty builds the package's only binary."
+    required: false
+    default: ""
+  target:
+    description: "Target triple to build; must be the runner's native target (see targets.sh for the supported set)."
+    required: true
+  cache:
+    description: |
+      "enabled" restores and saves the Cargo registry and target/ caches;
+      "disabled" uses none. The reusable workflow disables it for release
+      builds: Cargo trusts extracted sources and target/ on reuse.
+    required: false
+    default: "enabled"
+
+outputs:
+  archive:
+    description: "Basename of the archive"
+    value: ${{ steps.build.outputs.archive }}
+  bin:
+    description: "The binary that was built"
+    value: ${{ steps.build.outputs.bin }}
+  version:
+    description: "The package version"
+    value: ${{ steps.build.outputs.version }}
+
+runs:
+  using: "composite"
+  steps:
+    # Names the cell artifact before any dependency code runs.
+    - name: Validate inputs
+      id: cell
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        INPUT_BIN: ${{ inputs.bin }}
+        INPUT_CACHE: ${{ inputs.cache }}
+        INPUT_TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../validate_inputs.sh" "$INPUT_PATH" "$INPUT_PACKAGE" "$INPUT_CACHE"
+        "${{ github.action_path }}/targets.sh" cell "$INPUT_PATH" "$INPUT_PACKAGE" "$INPUT_BIN" "$INPUT_TARGET"
+
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.cache == 'enabled'
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          ${{ inputs.path }}/target
+        key: wrangle-rust-bin-${{ inputs.target }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.path)) }}
+
+    - name: Install cargo-auditable
+      shell: bash
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../../../tools/cargo-auditable/install.sh"
+
+    - name: Build and archive
+      id: build
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        INPUT_BIN: ${{ inputs.bin }}
+        INPUT_TARGET: ${{ inputs.target }}
+        OUT_DIR: ${{ runner.temp }}/wrangle-rustbin-cell
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/build_bin.sh" "$INPUT_PATH" "$INPUT_PACKAGE" "$INPUT_BIN" "$INPUT_TARGET" "$OUT_DIR"
+
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: ${{ steps.cell.outputs.cell-artifact }}
+        path: ${{ runner.temp }}/wrangle-rustbin-cell/
+        if-no-files-found: error
+        retention-days: 1
+
+    - name: Generate summary
+      shell: bash
+      env:
+        ARCHIVE: ${{ steps.build.outputs.archive }}
+        TOOLCHAIN: ${{ steps.build.outputs.toolchain }}
+      run: |
+        set -euo pipefail
+        printf '| `%s` | Cargo %s |\n' "$ARCHIVE" "$TOOLCHAIN" >> "$GITHUB_STEP_SUMMARY"

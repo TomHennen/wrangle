@@ -179,6 +179,80 @@ teardown() {
     printf '%s\n' "${args[@]}" | grep -qx -- "--collector=jsonl:$bundle"
 }
 
+# --- per-subject resourceUri (RESOURCE_URI_PREFIX) ---
+
+# Prints the --context value ampel would get for subject $1.
+_context_for() {
+    local i
+    mapfile -t args < <(wrangle_ampel_verify_args "$1" "$VSA" "$TEST_DIR/b.jsonl")
+    for i in "${!args[@]}"; do
+        if [[ "${args[$i]}" == "--context" ]]; then
+            printf '%s\n' "${args[$((i+1))]}"
+        fi
+    done
+}
+
+@test "run_verify: a resourceUri prefix gives each subject its own URI" {
+    mkdir -p "$TEST_DIR/dist"
+    printf 'A\n' > "$TEST_DIR/dist/rg-1.0.0-x86_64-unknown-linux-gnu.tar.gz"
+    printf 'B\n' > "$TEST_DIR/dist/rg-1.0.0-aarch64-apple-darwin.tar.gz"
+    export CONTEXT="buildPoint:git+https://github.com/o/r"
+    export RESOURCE_URI_PREFIX="https://github.com/o/r/releases/download/v1.0.0"
+    [[ "$(_context_for "$TEST_DIR/dist/rg-1.0.0-x86_64-unknown-linux-gnu.tar.gz")" \
+        == "buildPoint:git+https://github.com/o/r,vsa.resourceUri:https://github.com/o/r/releases/download/v1.0.0/rg-1.0.0-x86_64-unknown-linux-gnu.tar.gz" ]]
+    [[ "$(_context_for "$TEST_DIR/dist/rg-1.0.0-aarch64-apple-darwin.tar.gz")" \
+        == "buildPoint:git+https://github.com/o/r,vsa.resourceUri:https://github.com/o/r/releases/download/v1.0.0/rg-1.0.0-aarch64-apple-darwin.tar.gz" ]]
+}
+
+@test "run_verify: without a prefix the context reaches ampel unchanged" {
+    printf 'A\n' > "$TEST_DIR/a.tgz"
+    export CONTEXT="buildPoint:git+https://github.com/o/r,vsa.resourceUri:pkg:npm/a@1"
+    [[ "$(_context_for "$TEST_DIR/a.tgz")" == "$CONTEXT" ]]
+}
+
+@test "run_verify: a prefix that could smuggle a second context entry builds no ampel args (fail-closed)" {
+    printf 'A\n' > "$TEST_DIR/a.tgz"
+    export CONTEXT="buildPoint:git+https://github.com/o/r"
+    local prefix
+    for prefix in \
+        "https://github.com/o/r/releases/download/v1/" \
+        "https://github.com/o/r/releases/download/v1,buildPoint:git+https://github.com/evil/x"; do
+        export RESOURCE_URI_PREFIX="$prefix"
+        run wrangle_ampel_verify_args "$TEST_DIR/a.tgz" "$VSA" "$TEST_DIR/b.jsonl"
+        [[ "$status" -ne 0 ]]
+        [[ "$output" == *"invalid resource-uri-prefix"* ]]
+        [[ "$output" != *"--subject"* ]]
+    done
+}
+
+@test "run_verify: a prefix alongside a vsa.resourceUri context, or a digest subject, is rejected" {
+    printf 'A\n' > "$TEST_DIR/a.tgz"
+    export RESOURCE_URI_PREFIX="https://github.com/o/r/releases/download/v1"
+    export CONTEXT="buildPoint:git+https://github.com/o/r,vsa.resourceUri:pkg:npm/a@1"
+    run wrangle_subject_context "$TEST_DIR/a.tgz"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"not both"* ]]
+    export CONTEXT=""
+    run wrangle_subject_context "sha256:abc"
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"plainly named file subject"* ]]
+}
+
+@test "run_verify: run rejects a bad prefix before any subject is verified or signed" {
+    mkdir -p "$TEST_DIR/dist"
+    printf 'A\n' > "$TEST_DIR/dist/a.tgz"
+    export SUBJECTS="$TEST_DIR/dist/a.tgz"
+    export RESOURCE_URI_PREFIX="https://github.com/o/r/releases/download/v1/"
+    export GITHUB_STEP_SUMMARY="$TEST_DIR/summary.md"
+    : > "$GITHUB_STEP_SUMMARY"
+    printf '#!/bin/bash\nprintf called >> "%s"\n' "$TEST_DIR/ampel.called" > "$TEST_DIR/ampel"
+    chmod +x "$TEST_DIR/ampel"
+    PATH="$TEST_DIR:$PATH" run "$SCRIPT" run
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"invalid resource-uri-prefix"* ]]
+    [[ ! -e "$TEST_DIR/ampel.called" ]]
+}
+
 @test "run_verify: ampel arg vector is accepted by the real ampel parser" {
     # The real ampel rejects an unknown flag with a non-"subject" error; a bad
     # subject means every flag in our vector parsed. Confirms the flag names
@@ -771,6 +845,45 @@ _require_zip() {
     run "$SCRIPT" attach
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"checksums.txt"* ]]
+}
+
+@test "run_verify attach: rustbin uploads its checksums under the per-build name, and fails closed without them" {
+    _require_zip
+    _install_gh_shim
+    _stage_release_assets
+    export BUILD_TYPE="rustbin"
+    export CHECKSUMS_ASSET_NAME="rustbin-checksums-app.txt"
+    export GH_VIEW_SEQ="0"
+    run "$SCRIPT" attach
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"rustbin checksums.txt"* ]]
+    : > "$DIST_DIR/checksums.txt"
+    run "$SCRIPT" attach
+    [[ "$status" -eq 0 ]]
+    grep -q "^release upload v1.2.3 .*/rustbin-checksums-app.txt --clobber$" "$GH_LOG"
+    # Never the shared name another build on the tag would overwrite.
+    run grep "/checksums.txt --clobber" "$GH_LOG"
+    [[ "$status" -ne 0 ]]
+    # A missing or path-like name must not reach gh.
+    : > "$GH_LOG"
+    CHECKSUMS_ASSET_NAME="../x.txt" run "$SCRIPT" attach
+    [[ "$status" -ne 0 ]]
+    [[ "$output" == *"invalid checksums asset name"* ]]
+}
+
+@test "run_verify attach-unattested: rustbin uploads its checksums under the per-build name only" {
+    _require_zip
+    _install_gh_shim
+    _stage_release_assets
+    export BUILD_TYPE="rustbin"
+    export CHECKSUMS_ASSET_NAME="rustbin-checksums-app.txt"
+    export GH_VIEW_SEQ="0"
+    ( cd "$DIST_DIR" && sha256sum a.tgz > checksums.txt )
+    run "$SCRIPT" attach-unattested
+    [[ "$status" -eq 0 ]]
+    grep -q "^release upload v1.2.3 .*/rustbin-checksums-app.txt --clobber$" "$GH_LOG"
+    run grep "/checksums.txt --clobber" "$GH_LOG"
+    [[ "$status" -ne 0 ]]
 }
 
 @test "run_verify attach: a bundle whose dist is missing fails closed (no orphan bundle)" {

@@ -1,0 +1,75 @@
+name: Wrangle Rust Binary Collect
+description: |
+  Merge the per-target build cells into `dist/` (the archives plus
+  `checksums.txt`) and generate one SBOM from the binaries inside the
+  archives, where `cargo auditable` embedded each one's linked dependency
+  list. Runs no adopter code: it copies, hashes, and scans.
+
+inputs:
+  targets:
+    description: "Space-separated target triples to collect, one build cell each (the targets composite's output)."
+    required: true
+  shortname:
+    description: "The build's path-derived shortname (empty at the repo root)."
+    required: false
+    default: ""
+
+outputs:
+  dist-files:
+    description: "JSON array of the archive basenames in dist/"
+    value: ${{ steps.collect.outputs.dist-files }}
+  metadata-dir:
+    description: "Path to the metadata directory (relative to the workspace) containing the SBOM"
+    value: ${{ steps.names.outputs.metadata-dir }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: names
+      shell: bash
+      env:
+        SHORTNAME: ${{ inputs.shortname }}
+      run: '"${{ github.action_path }}/../../../../../lib/derive_names.sh" rustbin "$SHORTNAME"'
+
+    # Every cell lands in a directory named for its artifact; collect.sh reads
+    # only the exact names this build's targets produce.
+    - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      with:
+        pattern: internal-rustbin-cell-*
+        path: ${{ runner.temp }}/wrangle-rustbin-cells
+
+    # Guarded: archive and member names come from the build cells.
+    - name: Collect archives and write checksums
+      id: collect
+      shell: bash
+      env:
+        CELLS_DIR: ${{ runner.temp }}/wrangle-rustbin-cells
+        TARGETS: ${{ inputs.targets }}
+        SHORTNAME: ${{ inputs.shortname }}
+        BINS_DIR: ${{ runner.temp }}/wrangle-rustbin-bins
+      run: |
+        set -euo pipefail
+        "${{ github.action_path }}/../../../../../lib/stop_commands_guard.sh" run \
+          "${{ github.action_path }}/collect.sh" "$CELLS_DIR" "$TARGETS" "$SHORTNAME" dist "$BINS_DIR"
+
+    # The curated tool only: this job has no checkout to read an adopter's tool from.
+    - name: Generate SBOM
+      shell: bash
+      env:
+        BINS_DIR: ${{ runner.temp }}/wrangle-rustbin-bins
+        METADATA_DIR: ${{ steps.names.outputs.metadata-dir }}
+        GH_TOKEN: ${{ github.token }}
+        WRANGLE_ROOT: ${{ github.action_path }}/../../../../..
+      run: |
+        set -euo pipefail
+        "$WRANGLE_ROOT/lib/generate_sbom.sh" "$BINS_DIR" "$METADATA_DIR" sbom
+
+    - name: Generate summary
+      shell: bash
+      run: |
+        set -euo pipefail
+        {
+            printf '## Rust Binary Build Results\n\n```\n'
+            cat dist/checksums.txt
+            printf '```\n'
+        } >> "$GITHUB_STEP_SUMMARY"

@@ -9,7 +9,7 @@ description: >
 
 inputs:
   build-type:
-    description: "Build type (go, python, npm, crate) — namespaces the computed artifact names."
+    description: "Build type (go, python, npm, crate, rustbin) — namespaces the computed artifact names."
     required: true
   shortname:
     description: "The build composite's path-derived shortname (empty at the repo root)."
@@ -54,6 +54,7 @@ runs:
         DIST_DIR: dist
         METADATA_ROOT: ${{ steps.names.outputs.metadata-dir }}
         METADATA_ZIP_NAME: ${{ steps.names.outputs.metadata }}.zip
+        CHECKSUMS_ASSET_NAME: ${{ steps.names.outputs.checksums }}
         GH_TOKEN: ${{ github.token }}
         # No checkout in this job, so gh has no remote to infer the base repo from.
         GH_REPO: ${{ github.repository }}
