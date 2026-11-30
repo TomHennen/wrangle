@@ -1,7 +1,7 @@
 #!/bin/bash
 # Steps of the publish-crate action. `cargo publish` cannot upload an existing
 # .crate, so the crate is repackaged and its digest checked against the
-# VSA-verified one before a token exists and again after the upload.
+# VSA-verified one before a token exists; after the upload the index cksum is.
 #
 # Usage: publish_crate.sh <validate|prepare|precheck|published|publish|gate>
 # Env: RESOURCE_URI (pkg:cargo/<name>@<version>), TOOLCHAIN, INPUT_PATH,
@@ -149,38 +149,28 @@ published() {
 
 publish() {
     require_toolchain
-    # The gate must hash what cargo publish writes, not the pre-check's copy.
-    local name target_dir
-    name="$(crate_name)"
-    IFS=$'\t' read -r _ _ target_dir < <(cargo_package_identity "$INPUT_PATH" "$name")
-    [[ -n "$target_dir" ]] || die "cannot locate the cargo target directory"
-    rm -f "$target_dir/package/$name-$(crate_version).crate"
     ( cd "$INPUT_PATH" && cargo publish --no-verify --locked --package "$(crate_name)" )
 }
 
+# The index cksum is the check: cargo publish keeps its tarball only in
+# undocumented temp directories, so there is no local file to compare.
 gate() {
-    local name version crate expected target_dir uploaded actual cksum="" i
+    local name version expected entry cksum="" i
     name="$(crate_name)"
     version="$(crate_version)"
-    crate="$(verified_crate)"
-    expected="$(sha256_of "$crate")"
-    local yank="If this run uploaded $name@$version, yank it: cargo yank --version $version $name"
-
-    IFS=$'\t' read -r _ _ target_dir < <(cargo_package_identity "$INPUT_PATH" "$name")
-    uploaded="$target_dir/package/$name-$version.crate"
-    [[ -f "$uploaded" ]] || die "cargo publish left no $uploaded to check. $yank"
-    actual="$(sha256_of "$uploaded")"
-    [[ "$actual" == "$expected" ]] \
-        || die "cargo publish uploaded sha256:$actual, not the verified sha256:$expected. $yank"
+    expected="$(sha256_of "$(verified_crate)")"
 
     for (( i = 1; i <= INDEX_ATTEMPTS; i++ )); do
-        IFS=$'\t' read -r cksum _ < <(index_entry "$name" "$version") || cksum=""
+        entry="$(index_entry "$name" "$version")" || entry=""
+        IFS=$'\t' read -r cksum _ <<<"$entry"
         [[ -n "$cksum" ]] && break
-        sleep "$INDEX_DELAY"
+        (( i < INDEX_ATTEMPTS )) && sleep "$INDEX_DELAY"
     done
-    [[ -n "$cksum" ]] || die "$name@$version is not in the crates.io index; cannot confirm the published bytes. $yank"
+    if [[ -z "$cksum" ]]; then
+        die "could not confirm $name@$version in the crates.io index after $INDEX_ATTEMPTS attempts. The upload may have succeeded. Do not yank on this alone: look for version $version at ${WRANGLE_CRATES_INDEX:-https://index.crates.io}/$(index_path "$name") (its cksum must be $expected), or re-run this job, which does not upload again."
+    fi
     [[ "$cksum" == "$expected" ]] \
-        || die "crates.io serves sha256:$cksum for $name@$version, not the verified sha256:$expected. $yank"
+        || die "crates.io serves sha256:$cksum for $name@$version, not the verified sha256:$expected. Yank it: cargo yank --version $version $name"
     printf 'crates.io serves the verified digest sha256:%s for %s@%s\n' "$expected" "$name" "$version"
 }
 

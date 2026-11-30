@@ -196,35 +196,23 @@ write_index() {
 
 # --- post-upload gate ---
 
-@test "publish-crate: gate passes when the uploaded .crate and the index cksum equal the verified digest" {
+# cargo publish (1.100) writes target/package/tmp-crate/ and tmp-registry/, never
+# target/package/<name>-<version>.crate, so the gate has only the index to go on.
+@test "publish-crate: gate passes on what a real publish leaves: no .crate in target/package, the verified cksum in the index" {
     build_and_clone
     cd "$CHECKOUT"
     "$SCRIPT" precheck
+    rm target/package/wr-fixture-0.1.0.crate
+    [ -f target/package/tmp-crate/wr-fixture-0.1.0.crate ]
     write_index "$DIGEST"
     run "$SCRIPT" gate
     [ "$status" -eq 0 ]
-    [[ "$output" == *"crates.io serves the verified digest"* ]]
+    [[ "$output" == *"crates.io serves the verified digest sha256:$DIGEST"* ]]
 }
 
-@test "publish-crate: gate does not accept the pre-check's .crate when cargo publish wrote none" {
+@test "publish-crate: gate says to yank only when crates.io records another cksum" {
     build_and_clone
     cd "$CHECKOUT"
-    "$SCRIPT" precheck
-    write_index "$DIGEST"
-    # Real cargo refuses to publish this before it repackages.
-    printf 'publish = false\n' >> Cargo.toml
-    run "$SCRIPT" publish
-    [ "$status" -ne 0 ]
-    git checkout -q Cargo.toml
-    run "$SCRIPT" gate
-    [ "$status" -ne 0 ]
-    [[ "$output" == *"cargo publish left no"* ]]
-}
-
-@test "publish-crate: gate fails loudly and says to yank when crates.io records another cksum" {
-    build_and_clone
-    cd "$CHECKOUT"
-    "$SCRIPT" precheck
     write_index "$(printf '%064d' 1)"
     run "$SCRIPT" gate
     [ "$status" -ne 0 ]
@@ -232,25 +220,37 @@ write_index() {
     [[ "$output" == *"cargo yank --version 0.1.0 wr-fixture"* ]]
 }
 
-@test "publish-crate: gate fails when the uploaded .crate differs from the verified one" {
+@test "publish-crate: gate does not say to yank when the version is not listed" {
     build_and_clone
     cd "$CHECKOUT"
-    "$SCRIPT" precheck
-    printf 'x' >> "$CHECKOUT/target/package/wr-fixture-0.1.0.crate"
     write_index "$DIGEST"
+    sed -i '/"vers":"0.1.0"/d' "$BATS_TEST_TMPDIR/index/wr/-f/wr-fixture"
     run "$SCRIPT" gate
     [ "$status" -ne 0 ]
-    [[ "$output" == *"cargo publish uploaded"* ]]
+    [[ "$output" == *"could not confirm wr-fixture@0.1.0"* ]]
+    [[ "$output" == *"The upload may have succeeded"* ]]
+    [[ "$output" != *"cargo yank"* ]]
 }
 
-@test "publish-crate: gate fails when the version never appears in the index" {
+@test "publish-crate: gate does not say to yank when the index cannot be read" {
     build_and_clone
     cd "$CHECKOUT"
-    "$SCRIPT" precheck
     export WRANGLE_CRATES_INDEX="file://$BATS_TEST_TMPDIR/no-such-index"
     run "$SCRIPT" gate
     [ "$status" -ne 0 ]
-    [[ "$output" == *"not in the crates.io index"* ]]
+    [[ "$output" == *"could not confirm wr-fixture@0.1.0"* ]]
+    [[ "$output" != *"cargo yank"* ]]
+}
+
+@test "publish-crate: gate retries until the index lists the version" {
+    build_and_clone
+    cd "$CHECKOUT"
+    write_index "$DIGEST"
+    entry="$BATS_TEST_TMPDIR/index/wr/-f/wr-fixture"
+    mv "$entry" "$entry.later"
+    ( sleep 2; mv "$entry.later" "$entry" ) &
+    WRANGLE_INDEX_ATTEMPTS=10 WRANGLE_INDEX_DELAY=1 run "$SCRIPT" gate
+    [ "$status" -eq 0 ]
 }
 
 @test "publish-crate: index_path follows the sparse-index layout" {

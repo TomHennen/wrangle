@@ -74,7 +74,7 @@ Publishing happens in your workflow, so two things there are load-bearing — bo
 
 Re-running is safe: when crates.io already serves the version with the verified digest, the action skips the token and the upload and succeeds; with any other digest it fails without uploading.
 
-If the last check ever fails, the version is already on crates.io: the action says so and tells you to `cargo yank` it.
+If the last check finds crates.io serving a different digest, the version is already published: the action says so and tells you to `cargo yank` it. If it cannot see the version in the index at all, it fails without that advice — re-run the job.
 
 ## Good to know
 

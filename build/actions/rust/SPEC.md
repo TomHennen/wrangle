@@ -124,11 +124,11 @@ Details that differ from python:
 3. **Pre-check, before any credential exists:** `cargo package --no-verify --locked` must reproduce the verified digest.
 4. Look the version up in the sparse index. Already there with the verified digest: stop here, successfully, with no token and no upload, so a re-run is safe. Already there with another digest: fail. Otherwise `rust-lang/crates-io-auth-action` exchanges the OIDC token for a 30-minute crates.io token, revoked in its post step.
 5. `cargo publish --no-verify --locked`.
-6. **Gate:** the `.crate` that `cargo publish` wrote to `target/package/` and the version's `cksum` in the sparse index must both equal the verified digest.
+6. **Gate:** the version's `cksum` in the sparse index must equal the verified digest, retried while the index catches up. There is no local file to compare: `cargo publish` keeps its tarball only in undocumented temp directories (`target/package/tmp-crate/`, `tmp-registry/`), not at `target/package/<name>-<version>.crate`.
 
 Nothing in this job compiles: `--no-verify` skips the build, so no dependency code runs while the token is live. Steps 2, 3 and 5 still read the registry index.
 
-Step 6 is the binding check, and it runs after the upload. A mismatch cannot be undone — the version number is spent — so the step fails loudly and tells the owner to yank. The Trusted Publishing token is publish-only, so yanking takes the owner's own credentials. Consumers who pin the crate (below) reject the version regardless, because the published digest has no VSA. Given step 3 passed seconds earlier in the same checkout, a mismatch means Cargo itself behaved non-deterministically.
+Step 6 is the binding check, and it runs after the upload. A mismatch cannot be undone — the version number is spent — so the step fails loudly and tells the owner to yank. If the index never lists the version or cannot be read, the step fails without saying to yank: the upload may have succeeded, and a re-run settles it through step 4. The Trusted Publishing token is publish-only, so yanking takes the owner's own credentials. Consumers who pin the crate (below) reject the version regardless, because the published digest has no VSA. Given step 3 passed seconds earlier in the same checkout, a mismatch means Cargo itself behaved non-deterministically.
 
 **Alternative considered: upload the verified bytes directly** through crates.io's publish endpoint. It is correct by construction, but it means reimplementing the metadata JSON Cargo derives from the manifest and tracking Cargo's changes to it. Revisit if Cargo gains a prebuilt-upload flag or if step 6 ever fires.
 
