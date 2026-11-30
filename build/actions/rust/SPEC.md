@@ -357,6 +357,7 @@ Runs in [`TomHennen/wrangle-agent-playground`](https://github.com/TomHennen/wran
 | Can a workflow read another public repo's attestations? | Yes, with the default token or none. | [46004392882](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46004392882), branch `exp/rust-attest` |
 | Does `cargo publish` leave `target/package/<name>-<version>.crate` to compare after a real upload? | No. The upload was correct, and the gate that looked for that file failed. | [46325616582](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46325616582), branch `exp/rust-crate-publish` |
 | Does the `cargo publish` path work end to end against crates.io? | Yes: Trusted Publishing upload, index `cksum` equal to the attested digest, a consumer's `Cargo.lock` checksum verified against the attestation, and a second publish skipped with no token. | [46326800731](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46326800731), branch `exp/rust-crate-publish` |
+| Does crates.io accept the direct upload with a Trusted Publishing token? | Yes. The publish job ran no checkout and no Cargo; crates.io took license, dependencies, and edition from the tarball, rendered the README, and recorded the attested digest; a consumer's `Cargo.lock` checksum verified; a second publish was skipped with no token. Without a token the endpoint answers HTTP 403 with an `errors` body. | [46336989065](https://github.com/TomHennen/wrangle-agent-playground/actions/runs/46336989065), branch `exp/rust-crate-publish` |
 
 Upstream sources:
 
