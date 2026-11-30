@@ -1,14 +1,12 @@
 name: Wrangle Publish Crate
 description: >
-  Publish a crate that wrangle built to crates.io with Trusted Publishing, and
-  prove the published bytes are the built bytes. Verifies the built .crate
-  against wrangle's signed VSA, repackages the same commit with the same
-  Cargo version and requires the identical digest before any token exists,
-  publishes with `cargo publish --no-verify --locked`, then requires the
-  crates.io index checksum to equal the verified digest. A version crates.io
-  already serves with that digest is not uploaded again and needs no token.
-  Nothing in this job compiles. Call it from the publish job of the
-  workflow crates.io trusts, with `id-token: write` and `contents: read`.
+  Publish a crate that wrangle built to crates.io with Trusted Publishing.
+  Verifies the built .crate against wrangle's signed VSA, then uploads those
+  exact bytes and confirms the crates.io index records their digest. A
+  version crates.io already serves with that digest is not uploaded again
+  and needs no token. The job needs no checkout and no Rust toolchain. Call
+  it from the publish job of the workflow crates.io trusts, with
+  `id-token: write` and `contents: read`.
 
 inputs:
   dist-artifact-name:
@@ -17,21 +15,10 @@ inputs:
   resource-uri:
     description: "The build workflow's resource-uri output (pkg:cargo/<name>@<version>)."
     required: true
-  toolchain:
-    description: "The build workflow's toolchain output: the Cargo version that packaged the crate."
-    required: true
-  ref:
-    description: "The commit that was built. Pipe the build workflow's commit output."
-    required: false
-    default: ${{ github.sha }}
-  path:
-    description: "Relative path to the directory holding the workspace Cargo.lock"
-    required: false
-    default: "."
   dry-run:
     description: >
-      "true" stops after the repackaging check, before any crates.io token is
-      requested; nothing is published.
+      "true" verifies the .crate and builds the upload, but requests no
+      crates.io token and publishes nothing.
     required: false
     default: "false"
   github-token:
@@ -48,13 +35,9 @@ runs:
       shell: bash
       env:
         RESOURCE_URI: ${{ inputs.resource-uri }}
-        TOOLCHAIN: ${{ inputs.toolchain }}
-        INPUT_PATH: ${{ inputs.path }}
         DRY_RUN: ${{ inputs.dry-run }}
-        REF: ${{ inputs.ref }}
       run: "${{ github.action_path }}/publish_crate.sh validate"
 
-    # Outside the checkout: an untracked .crate there would fail packaging.
     - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
       with:
         name: ${{ inputs.dist-artifact-name }}
@@ -66,51 +49,13 @@ runs:
         resource-uri: ${{ inputs.resource-uri }}
         github-token: ${{ inputs.github-token }}
 
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-        ref: ${{ inputs.ref }}
-
-    - name: Select the toolchain and lockfile
-      shell: bash
-      env:
-        RESOURCE_URI: ${{ inputs.resource-uri }}
-        TOOLCHAIN: ${{ inputs.toolchain }}
-        INPUT_PATH: ${{ inputs.path }}
-        DRY_RUN: ${{ inputs.dry-run }}
-        REF: ${{ inputs.ref }}
-        DIST_DIR: ${{ runner.temp }}/wrangle-crate
-        RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
-      run: |
-        set -euo pipefail
-        "${{ github.action_path }}/../../lib/stop_commands_guard.sh" run \
-          "${{ github.action_path }}/publish_crate.sh" prepare
-
-    - name: Repackage and compare with the verified digest
-      shell: bash
-      env:
-        RESOURCE_URI: ${{ inputs.resource-uri }}
-        TOOLCHAIN: ${{ inputs.toolchain }}
-        INPUT_PATH: ${{ inputs.path }}
-        DRY_RUN: ${{ inputs.dry-run }}
-        REF: ${{ inputs.ref }}
-        DIST_DIR: ${{ runner.temp }}/wrangle-crate
-        RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
-      run: |
-        set -euo pipefail
-        "${{ github.action_path }}/../../lib/stop_commands_guard.sh" run \
-          "${{ github.action_path }}/publish_crate.sh" precheck
-
     - name: Check whether crates.io already serves this version
       id: index
       if: inputs.dry-run != 'true'
       shell: bash
       env:
         RESOURCE_URI: ${{ inputs.resource-uri }}
-        TOOLCHAIN: ${{ inputs.toolchain }}
-        INPUT_PATH: ${{ inputs.path }}
         DRY_RUN: ${{ inputs.dry-run }}
-        REF: ${{ inputs.ref }}
         DIST_DIR: ${{ runner.temp }}/wrangle-crate
       run: |
         set -euo pipefail
@@ -121,36 +66,28 @@ runs:
       id: auth
       if: inputs.dry-run != 'true' && steps.index.outputs.already-published != 'true'
 
-    - name: Publish to crates.io
+    - name: Upload the verified .crate to crates.io
       id: publish
-      if: inputs.dry-run != 'true' && steps.index.outputs.already-published != 'true'
+      if: steps.index.outputs.already-published != 'true'
       shell: bash
       env:
         RESOURCE_URI: ${{ inputs.resource-uri }}
-        TOOLCHAIN: ${{ inputs.toolchain }}
-        INPUT_PATH: ${{ inputs.path }}
         DRY_RUN: ${{ inputs.dry-run }}
-        REF: ${{ inputs.ref }}
         DIST_DIR: ${{ runner.temp }}/wrangle-crate
-        RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
-        CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
       run: |
         set -euo pipefail
         "${{ github.action_path }}/../../lib/stop_commands_guard.sh" run \
           "${{ github.action_path }}/publish_crate.sh" publish
 
-    # Runs even when cargo publish fails: the upload may already have happened.
-    - name: Check the published bytes
+    # Runs even when the upload step fails: crates.io may have recorded it.
+    - name: Confirm the published digest
       if: ${{ !cancelled() && inputs.dry-run != 'true' && steps.publish.conclusion != 'skipped' }}
       shell: bash
       env:
         RESOURCE_URI: ${{ inputs.resource-uri }}
-        TOOLCHAIN: ${{ inputs.toolchain }}
-        INPUT_PATH: ${{ inputs.path }}
         DRY_RUN: ${{ inputs.dry-run }}
-        REF: ${{ inputs.ref }}
         DIST_DIR: ${{ runner.temp }}/wrangle-crate
-        RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
       run: |
         set -euo pipefail
         "${{ github.action_path }}/../../lib/stop_commands_guard.sh" run \

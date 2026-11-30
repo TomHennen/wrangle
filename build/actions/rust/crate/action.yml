@@ -44,9 +44,6 @@ outputs:
   digest:
     description: "SHA-256 of the .crate, the value crates.io records as cksum"
     value: ${{ steps.package.outputs.digest }}
-  toolchain:
-    description: "The Cargo version that packaged the crate; repackaging needs the same one to reproduce the digest"
-    value: ${{ steps.package.outputs.toolchain }}
   shortname:
     description: "Path-derived short name for artifact namespacing"
     value: ${{ steps.package.outputs.shortname }}

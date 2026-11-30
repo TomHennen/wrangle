@@ -1,23 +1,18 @@
 #!/bin/bash
-# Steps of the publish-crate action. `cargo publish` cannot upload an existing
-# .crate, so the crate is repackaged and its digest checked against the
-# VSA-verified one before a token exists; after the upload the index cksum is.
+# Steps of the publish-crate action: upload the VSA-verified .crate bytes
+# through crates.io's publish endpoint, then confirm the index cksum.
 #
-# Usage: publish_crate.sh <validate|prepare|precheck|published|publish|gate>
-# Env: RESOURCE_URI (pkg:cargo/<name>@<version>), TOOLCHAIN, INPUT_PATH,
-#      DRY_RUN, REF; DIST_DIR (holds the verified .crate) for all but validate.
-#      The caller selects the toolchain with RUSTUP_TOOLCHAIN.
-#      WRANGLE_CRATES_INDEX overrides the sparse index URL.
+# Usage: publish_crate.sh <validate|published|publish|gate>
+# Env: RESOURCE_URI (pkg:cargo/<name>@<version>), DRY_RUN; DIST_DIR (holds the
+#      verified .crate) for all but validate; CRATES_IO_TOKEN for publish.
+#      WRANGLE_CRATES_INDEX and WRANGLE_CRATES_API override the crates.io URLs.
 
 set -euo pipefail
 set -f
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/cargo_package.sh
-source "$SCRIPT_DIR/../../lib/cargo_package.sh"
-
 INDEX_ATTEMPTS="${WRANGLE_INDEX_ATTEMPTS:-12}"
 INDEX_DELAY="${WRANGLE_INDEX_DELAY:-10}"
+USER_AGENT="wrangle-publish-crate (https://github.com/TomHennen/wrangle)"
 
 die() {
     printf 'wrangle/publish-crate: %s\n' "$1" >&2
@@ -27,11 +22,8 @@ die() {
 validate() {
     [[ "${RESOURCE_URI:-}" =~ ^pkg:cargo/[A-Za-z0-9_][A-Za-z0-9_-]*@[0-9][A-Za-z0-9.+-]*$ ]] \
         || die "resource-uri must be pkg:cargo/<name>@<version>, got: ${RESOURCE_URI:-<empty>}"
-    require_release_toolchain "${TOOLCHAIN:-}" || exit 1
     [[ "${DRY_RUN:-}" == "true" || "${DRY_RUN:-}" == "false" ]] \
         || die "dry-run must be true or false, got: ${DRY_RUN:-<empty>}"
-    [[ "${REF:-}" =~ ^[A-Za-z0-9._/-]+$ ]] || die "invalid ref: ${REF:-<empty>}"
-    "$SCRIPT_DIR/../../lib/validate_path.sh" "${INPUT_PATH:-}"
 }
 
 crate_name() {
@@ -73,7 +65,7 @@ index_entry() {
     local url body status
     url="${WRANGLE_CRATES_INDEX:-https://index.crates.io}/$(index_path "$name")"
     body="$(mktemp "${RUNNER_TEMP:-/tmp}/wrangle-crate-index.XXXXXX")"
-    status="$(curl --silent --show-error --location --user-agent wrangle-publish-crate \
+    status="$(curl --silent --show-error --location --user-agent "$USER_AGENT" \
         --output "$body" --write-out '%{http_code}' "$url")" || status="unreadable"
     # curl reports 000 for a file:// index.
     [[ "$status" == "000" && "$url" == file://* ]] && status=200
@@ -82,44 +74,6 @@ index_entry() {
         404) ;;
         *) return 1 ;;
     esac
-}
-
-# .crate bytes differ between Cargo versions.
-require_toolchain() {
-    local active
-    active="$(cd "$INPUT_PATH" && cargo --version | cut -d' ' -f2)"
-    [[ "$active" == "$TOOLCHAIN" ]] \
-        || die "Cargo $active is active, but the crate was packaged with Cargo $TOOLCHAIN"
-}
-
-prepare() {
-    local crate
-    crate="$(verified_crate)"
-    rustup toolchain install "$TOOLCHAIN" --profile minimal
-    [[ -f "$INPUT_PATH/Cargo.lock" ]] && return 0
-    printf 'No committed Cargo.lock; using the one embedded in the verified .crate.\n'
-    local lock_dir
-    lock_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/wrangle-crate-lock.XXXXXX")"
-    tar -xzf "$crate" -O "$(crate_name)-$(crate_version)/Cargo.lock" > "$lock_dir/Cargo.lock"
-    place_lockfile "$INPUT_PATH" "$lock_dir/Cargo.lock"
-    # The embedded lockfile covers this crate only; Cargo adds the other
-    # workspace members' entries (reading the registry) and keeps the existing ones.
-    ( cd "$INPUT_PATH" && cargo_with_cooldown metadata --format-version 1 > /dev/null )
-}
-
-precheck() {
-    local crate expected rebuilt actual
-    crate="$(verified_crate)"
-    expected="$(sha256_of "$crate")"
-    require_toolchain
-    rebuilt="$(cargo_package_crate "$INPUT_PATH" "$(crate_name)")"
-    [[ "${rebuilt##*/}" == "${crate##*/}" ]] \
-        || die "this checkout packages ${rebuilt##*/}, but the verified crate is ${crate##*/}"
-    actual="$(sha256_of "$rebuilt")"
-    if [[ "$actual" != "$expected" ]]; then
-        die "repackaging did not reproduce the verified .crate (verified sha256:$expected, repackaged sha256:$actual). Nothing was published."
-    fi
-    printf 'Repackaging reproduced the verified digest sha256:%s\n' "$expected"
 }
 
 # Writes already-published=true|false. A version crates.io already serves is
@@ -147,13 +101,71 @@ published() {
     printf 'already-published=true\n' >> "$GITHUB_OUTPUT"
 }
 
-publish() {
-    require_toolchain
-    ( cd "$INPUT_PATH" && cargo publish --no-verify --locked --package "$(crate_name)" )
+# Prints the readme path from the .crate's Cargo.toml, empty when it has none.
+# Cargo generates that file with one `key = value` per line.
+manifest_readme() {
+    local crate="$1" line
+    line="$(tar -xzOf "$crate" "$(crate_name)-$(crate_version)/Cargo.toml" \
+        | awk '/^\[/ { in_package = ($0 == "[package]") } in_package && /^readme[ =]/')" \
+        || die "${crate##*/} holds no $(crate_name)-$(crate_version)/Cargo.toml"
+    [[ -z "$line" || "$line" == "readme = false" ]] && return 0
+    [[ "$line" =~ ^readme\ =\ \"([^\"\\]+)\"$ ]] \
+        || die "cannot read the readme path in ${crate##*/}: $line. Nothing was uploaded."
+    printf '%s' "${BASH_REMATCH[1]}"
 }
 
-# The index cksum is the check: cargo publish keeps its tarball only in
-# undocumented temp directories, so there is no local file to compare.
+le32() {
+    printf '%b' "$(printf '\\x%02x\\x%02x\\x%02x\\x%02x' \
+        $(( $1 & 255 )) $(( $1 >> 8 & 255 )) $(( $1 >> 16 & 255 )) $(( $1 >> 24 & 255 )))"
+}
+
+# Writes the publish request body for <crate> to <work>/body:
+# u32 LE length + JSON, u32 LE length + .crate
+# (https://doc.rust-lang.org/cargo/reference/registry-web-api.html#publish).
+# crates.io reads everything but the README from the .crate's own Cargo.toml.
+write_body() {
+    local crate="$1" work="$2" readme_file
+    readme_file="$(manifest_readme "$crate")"
+    : > "$work/readme"
+    if [[ -n "$readme_file" ]]; then
+        tar -xzOf "$crate" "$(crate_name)-$(crate_version)/$readme_file" > "$work/readme" 2>/dev/null \
+            || printf 'No %s in the crate; publishing without a README.\n' "$readme_file"
+    fi
+    jq -jn --arg name "$(crate_name)" --arg vers "$(crate_version)" \
+        --arg readme_file "$readme_file" --rawfile readme "$work/readme" \
+        '{name: $name, vers: $vers, readme: $readme, readme_file: $readme_file}' > "$work/json"
+    {
+        le32 "$(wc -c < "$work/json")"
+        cat "$work/json"
+        le32 "$(wc -c < "$crate")"
+        cat "$crate"
+    } > "$work/body"
+}
+
+publish() {
+    local crate work status
+    crate="$(verified_crate)"
+    work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/wrangle-crate-upload.XXXXXX")"
+    write_body "$crate" "$work"
+    if [[ "$DRY_RUN" == "true" ]]; then
+        printf 'dry-run: built the upload for %s (sha256:%s); no token requested, nothing uploaded.\n' \
+            "${crate##*/}" "$(sha256_of "$crate")"
+        return 0
+    fi
+    [[ -n "${CRATES_IO_TOKEN:-}" ]] || die "no crates.io token. Nothing was uploaded."
+    # The token reaches curl on stdin, never argv.
+    status="$(curl --silent --show-error --max-time 300 --user-agent "$USER_AGENT" \
+        --header @- --header 'Content-Type: application/octet-stream' --header 'Accept: application/json' \
+        --upload-file "$work/body" --output "$work/response" --write-out '%{http_code}' \
+        "${WRANGLE_CRATES_API:-https://crates.io}/api/v1/crates/new" <<<"Authorization: $CRATES_IO_TOKEN")" \
+        || die "the upload request did not complete; the next step checks whether crates.io recorded it."
+    if [[ "$status" != "200" ]] || ! jq -e '(.errors // []) | length == 0' "$work/response" > /dev/null; then
+        die "crates.io rejected the upload (HTTP $status): $(jq -r '[.errors[]?.detail] | join("; ")' "$work/response" 2>/dev/null || cat "$work/response")"
+    fi
+    printf 'Uploaded %s (sha256:%s) to crates.io.\n' "${crate##*/}" "$(sha256_of "$crate")"
+}
+
+# Confirms what crates.io recorded for the upload.
 gate() {
     local name version expected entry cksum="" i
     name="$(crate_name)"
@@ -176,12 +188,12 @@ gate() {
 
 main() {
     case "${1:-}" in
-        validate|prepare|precheck|published|publish|gate)
+        validate|published|publish|gate)
             validate
             [[ "$1" == "validate" ]] || "$1"
             ;;
         *)
-            printf 'Usage: %s <validate|prepare|precheck|published|publish|gate>\n' "$0" >&2
+            printf 'Usage: %s <validate|published|publish|gate>\n' "$0" >&2
             exit 1
             ;;
     esac

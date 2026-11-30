@@ -25,14 +25,6 @@ cargo_with_cooldown() {
         --config 'resolver.incompatible-publish-age="deny"'
 }
 
-# Only a released Cargo can be reinstalled to reproduce the .crate bytes at publish.
-require_release_toolchain() {
-    if [[ ! "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        printf 'wrangle: toolchain must be a released Cargo version (X.Y.Z), got: %s\n' "${1:-<empty>}" >&2
-        return 1
-    fi
-}
-
 # Cargo resolves a fresh lockfile under --locked when none exists.
 require_lockfile() {
     local path="$1"

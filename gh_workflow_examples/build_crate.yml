@@ -47,15 +47,12 @@ jobs:
     environment: crates-io
     permissions:
       id-token: write   # OIDC for crates.io Trusted Publishing
-      contents: read    # check out the built commit
+      contents: read
     steps:
-      # Verifies the built .crate against wrangle's signed VSA, repackages it
-      # to the identical digest, publishes, and confirms crates.io serves
-      # exactly those bytes. Nothing in this job compiles.
+      # Verifies the built .crate against wrangle's signed VSA, uploads those
+      # exact bytes, and confirms crates.io recorded their digest. The job
+      # needs no checkout and no Rust toolchain.
       - uses: TomHennen/wrangle/actions/publish-crate@v0.4.2 # zizmor: ignore[unpinned-uses] - immutable
         with:
           dist-artifact-name: ${{ needs.build.outputs.dist-artifact-name }}
           resource-uri: ${{ needs.build.outputs.resource-uri }}
-          toolchain: ${{ needs.build.outputs.toolchain }}
-          ref: ${{ needs.build.outputs.commit }}
-          path: "."

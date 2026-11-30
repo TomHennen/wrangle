@@ -59,18 +59,16 @@ Publishing happens in your workflow, so two things there are load-bearing — bo
      needs: [build]
    ```
 
-2. **Publish with [`actions/publish-crate`](../../../actions/publish-crate/action.yml)**, and nothing else in the job. It verifies the built `.crate` against wrangle's signed VSA, repackages the same commit to the identical digest before any crates.io token exists, publishes, and then confirms crates.io recorded that digest. Nothing in the job compiles, so no dependency code runs while the token is live.
+2. **Publish with [`actions/publish-crate`](../../../actions/publish-crate/action.yml)**, and nothing else in the job. It verifies the built `.crate` against wrangle's signed VSA, uploads those exact bytes, and then confirms crates.io recorded their digest. The job needs no checkout and no Rust toolchain, so none of your code or your dependencies' code runs while the token is live.
 
    ```yaml
    - uses: TomHennen/wrangle/actions/publish-crate@v0.4.2 # zizmor: ignore[unpinned-uses] - immutable
      with:
        dist-artifact-name: ${{ needs.build.outputs.dist-artifact-name }}
        resource-uri: ${{ needs.build.outputs.resource-uri }}
-       toolchain: ${{ needs.build.outputs.toolchain }}
-       ref: ${{ needs.build.outputs.commit }}
    ```
 
-   Set `dry-run: "true"` to run everything up to the repackaging check and stop before a token is requested.
+   Set `dry-run: "true"` to verify the `.crate` and build the upload without requesting a token or publishing.
 
 Re-running is safe: when crates.io already serves the version with the verified digest, the action skips the token and the upload and succeeds; with any other digest it fails without uploading.
 
@@ -79,7 +77,7 @@ If the last check finds crates.io serving a different digest, the version is alr
 ## Good to know
 
 - **Commit your `Cargo.lock`** for reviewable dependency changes. Without one, wrangle resolves a lockfile for the run, skipping versions published in the last 7 days; it is not part of your source, so the provenance does not cover it.
-- **Pin your toolchain** in `rust-toolchain.toml`. `.crate` bytes differ between Cargo versions; wrangle records the version that packaged the crate and the publish job uses the same one. The build fails on anything but a released (`X.Y.Z`) toolchain.
+- **Pin your toolchain** in `rust-toolchain.toml`. `.crate` bytes differ between Cargo versions, so a pin keeps the digest reproducible; the build summary records the version that packaged the crate.
 - **Workspaces:** `path` is the workspace root (where `Cargo.lock` lives); pick one member with `package`. Each call builds one crate — chain calls in dependency order for a multi-crate release.
 - **A dirty tree fails the build.** wrangle never passes `--allow-dirty`, so a file your build generates into the source tree before packaging stops the run instead of silently changing the digest.
 - **`release-events`** (default: `non-pull-request`; the example sets `tag-only`) controls when release-time actions run and what `should-release` reports — see [`docs/SPEC.md`](../../../docs/SPEC.md) "Release-events gating".
@@ -103,6 +101,6 @@ See the [artifact verification guide](../../../docs/verifying_artifacts.md) for 
 
 ## Further reading
 
-- [`SPEC.md`](./SPEC.md) — the design: job graph, publish gate, SLSA Build L3 evaluation, known limitations.
+- [`SPEC.md`](./SPEC.md) — the design: job graph, crates.io publish, SLSA Build L3 evaluation, known limitations.
 - [`docs/verifying_artifacts.md`](../../../docs/verifying_artifacts.md) — consumer verification.
 - [crates.io Trusted Publishing](https://crates.io/docs/trusted-publishing) — the underlying publish mechanism.

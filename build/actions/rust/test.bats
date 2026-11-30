@@ -160,7 +160,7 @@ commit_lockfile() {
 
 # --- structure: composites ---
 
-@test "rust: every step that runs cargo is wrapped in stop_commands_guard.sh" {
+@test "rust: every step that runs cargo or prints crates.io output is wrapped in stop_commands_guard.sh" {
     for pair in lockfile:generate_lockfile.sh checks:run_checks.sh crate:package_crate.sh crate:verify_build.sh; do
         action="$RUST_DIR/${pair%%:*}/action.yml"
         script="${pair##*:}"
@@ -169,8 +169,8 @@ commit_lockfile() {
         [[ "$output" == *'lib/stop_commands_guard.sh" run'* ]]
     done
     publish="$REPO_ROOT/actions/publish-crate/action.yml"
-    [ "$(grep -c -F '/publish_crate.sh" ' "$publish")" -eq 5 ]
-    [ "$(grep -B1 -F '/publish_crate.sh" ' "$publish" | grep -c -F 'lib/stop_commands_guard.sh" run')" -eq 5 ]
+    [ "$(grep -c -F '/publish_crate.sh" ' "$publish")" -eq 3 ]
+    [ "$(grep -B1 -F '/publish_crate.sh" ' "$publish" | grep -c -F 'lib/stop_commands_guard.sh" run')" -eq 3 ]
 }
 
 @test "rust.crate: the .crate is uploaded before the verifying build runs dependency code" {
@@ -181,19 +181,6 @@ commit_lockfile() {
     [ "$upload" -lt "$verify" ]
     run grep -F 'dist-artifact-name: ${{ needs.prep.outputs.dist }}' "$REPO_ROOT/.github/workflows/build_and_publish_crate.yml"
     [ "$status" -eq 0 ]
-}
-
-@test "rust.crate: a nightly or beta Cargo fails before anything is packaged" {
-    wrangle_crate_fixture "$FIX"
-    # Stands in for a nightly cargo, which the unit suite cannot install offline.
-    mkdir -p "$BATS_TEST_TMPDIR/bin"
-    printf '#!/bin/bash\nprintf "cargo 1.101.0-nightly (abc 2026-01-01)\\n"\n' > "$BATS_TEST_TMPDIR/bin/cargo"
-    chmod +x "$BATS_TEST_TMPDIR/bin/cargo"
-    cd "$FIX"
-    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run "$RUST_DIR/crate/package_crate.sh" . "" "$BATS_TEST_TMPDIR/dist"
-    [ "$status" -ne 0 ]
-    [[ "$output" == *"released Cargo version (X.Y.Z), got: 1.101.0-nightly"* ]]
-    [ ! -e "$BATS_TEST_TMPDIR/dist" ]
 }
 
 @test "rust: composites restore a cache only when cache is enabled" {

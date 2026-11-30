@@ -23,7 +23,6 @@ main() {
 
     local toolchain
     toolchain="$(cd "$path" && cargo --version | cut -d' ' -f2)"
-    require_release_toolchain "$toolchain"
 
     local name version target_dir crate
     IFS=$'\t' read -r name version target_dir < <(cargo_package_identity "$path" "$package")
