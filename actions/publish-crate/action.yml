@@ -4,9 +4,10 @@ description: >
   prove the published bytes are the built bytes. Verifies the built .crate
   against wrangle's signed VSA, repackages the same commit with the same
   Cargo version and requires the identical digest before any token exists,
-  publishes with `cargo publish --no-verify --locked`, then requires both the
-  uploaded .crate and the crates.io index checksum to equal the verified
-  digest. Nothing in this job compiles. Call it from the publish job of the
+  publishes with `cargo publish --no-verify --locked`, then requires the
+  crates.io index checksum to equal the verified digest. A version crates.io
+  already serves with that digest is not uploaded again and needs no token.
+  Nothing in this job compiles. Call it from the publish job of the
   workflow crates.io trusts, with `id-token: write` and `contents: read`.
 
 inputs:

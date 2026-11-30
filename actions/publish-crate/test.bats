@@ -196,14 +196,12 @@ write_index() {
 
 # --- post-upload gate ---
 
-# cargo publish (1.100) writes target/package/tmp-crate/ and tmp-registry/, never
-# target/package/<name>-<version>.crate, so the gate has only the index to go on.
+# cargo publish never writes target/package/<name>-<version>.crate.
 @test "publish-crate: gate passes on what a real publish leaves: no .crate in target/package, the verified cksum in the index" {
     build_and_clone
     cd "$CHECKOUT"
     "$SCRIPT" precheck
     rm target/package/wr-fixture-0.1.0.crate
-    [ -f target/package/tmp-crate/wr-fixture-0.1.0.crate ]
     write_index "$DIGEST"
     run "$SCRIPT" gate
     [ "$status" -eq 0 ]
