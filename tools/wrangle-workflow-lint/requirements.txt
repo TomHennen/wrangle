@@ -10,8 +10,8 @@
 #
 # Dependabot manages version bumps (pip ecosystem watches this directory).
 # When you bump the version manually, run:
-#   pip download PyYAML==<new> --no-deps --dest /tmp/yaml \
-#     && python3 -m pip hash /tmp/yaml/*
+#   curl -s https://pypi.org/pypi/PyYAML/<new>/json \
+#     | jq -r '.urls[] | "--hash=sha256:" + .digests.sha256'
 # and replace every hash below in the same commit.
 
 PyYAML==6.0.4 \
