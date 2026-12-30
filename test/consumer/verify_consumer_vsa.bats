@@ -73,7 +73,11 @@ setup() {
     TMP="$(mktemp -d)"
 }
 
-teardown() { rm -rf "$TMP"; }
+teardown() {
+    # A failed test shows the last command's output, e.g. cosign's error.
+    [[ -n "${BATS_TEST_COMPLETED:-}" ]] || printf 'last command output:\n%s\n' "${output:-}"
+    rm -rf "$TMP"
+}
 
 # verify_vsa.sh runs ampel in the toolbox image; the stub docker execs the
 # in-container command on the host, so the symlinked real ampel verifies the real
