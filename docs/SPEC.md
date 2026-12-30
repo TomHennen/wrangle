@@ -1246,7 +1246,7 @@ and a config layer doesn't reduce the irreducible per-adopter inputs
 (`path`, `imagename`, `release-events`).
 
 - [ ] Go build type follow-ups: validation-only sub-shape ([#239](https://github.com/TomHennen/wrangle/issues/239)), PR-build cost knob ([#245](https://github.com/TomHennen/wrangle/issues/245)), `govulncheck-version` input ([#246](https://github.com/TomHennen/wrangle/issues/246)), Go workflow reliability ([#254](https://github.com/TomHennen/wrangle/issues/254)), cgo + multi-arch goreleaser ([#259](https://github.com/TomHennen/wrangle/issues/259))
-- [ ] [Ampel](https://github.com/carabiner-dev/ampel) integration — policy
+- [ ] [Ampel](https://github.com/policylabs/ampel) integration — policy
       verification layer that evaluates attestations against CEL-based
       policies and produces Verification Summary Attestations. Scoping in
       [`docs/ampel_research.md`](./ampel_research.md) and

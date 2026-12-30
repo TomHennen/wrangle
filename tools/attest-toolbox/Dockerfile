@@ -18,7 +18,7 @@ WORKDIR /src
 COPY tools/ ./tools/
 ENV CGO_ENABLED=0
 RUN cd tools \
- && go build -trimpath -o /out/ampel github.com/carabiner-dev/ampel/cmd/ampel \
+ && go build -trimpath -o /out/ampel github.com/policylabs/ampel/cmd/ampel \
  && go build -trimpath -o /out/bnd github.com/carabiner-dev/bnd \
  && go build -trimpath -o /out/cosign github.com/sigstore/cosign/v3/cmd/cosign \
  && go build -trimpath -o /out/wrangle-attest github.com/TomHennen/wrangle/tools/wrangle-attest

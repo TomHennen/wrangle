@@ -64,7 +64,7 @@ updates:
     # A new tool directive needs an entry here (a divergence test backstops a miss).
     allow:
       - dependency-type: "direct"
-      - dependency-name: "github.com/carabiner-dev/ampel"
+      - dependency-name: "github.com/policylabs/ampel"
         dependency-type: "all"
       - dependency-name: "github.com/carabiner-dev/bnd"
         dependency-type: "all"
