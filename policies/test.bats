@@ -212,7 +212,7 @@ expect_fail_closed() {
     # variant proves that CEL passes on this fixture).
     run jq -r '.predicate.results[] | select(.policy.id == "slsa-builder-id") | .status' "$rs"
     [ "$output" = "FAIL" ]
-    run jq -r '[.predicate.results[].eval_results[]?.error.message]
+    run jq -r '[.predicate.results[].evalResults[]?.error.message]
                | map(select(. == "attestation identity validation failed")) | length' "$rs"
     [ "$output" -ge 1 ]
 }
@@ -519,7 +519,7 @@ expect_fail_closed() {
     [ -s "$rs" ]
     run jq -r '.predicate.status' "$rs"
     [ "$output" = "FAIL" ]
-    run jq -r '[.predicate.results[].eval_results[]?.error.message]
+    run jq -r '[.predicate.results[].evalResults[]?.error.message]
                | map(select(. == "attestation identity validation failed")) | length' "$rs"
     [ "$output" -ge 1 ]
 }
@@ -537,7 +537,7 @@ expect_fail_closed() {
         -x "expectedResourceUri:pkg:pypi/wrangle-test-fixture@0.0.1.dev27905469742,sourceRepo:https://github.com/TomHennen/wrangle-test" \
         --attest-results --attest-format=ampel --results-path="$rs" -f tty
     [ "$status" -eq 0 ]
-    run jq -r '.predicate.results[] | select(.policy.id == "vsa-passed") | .eval_results[0].assessment.message' "$rs"
+    run jq -r '.predicate.results[] | select(.policy.id == "vsa-passed") | .evalResults[0].assessment.message' "$rs"
     [[ "$output" == *"verifiedLevels: SLSA_BUILD_LEVEL_3"* ]]
 }
 

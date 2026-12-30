@@ -23,7 +23,7 @@ uses one of wrangle's reusable workflows.  With that single job developers get:
 * Automatic builds with safe defaults
 * [SBOMs](https://spdx.dev)
 * [SLSA Build Level 3 provenance](docs/REQUIREMENTS_MAPPING.md) — per build type, mapped to evidence
-* Build provenance verified against SLSA policy (fail-closed) with [Ampel](https://github.com/carabiner-dev/ampel)
+* Build provenance verified against SLSA policy (fail-closed) with [Ampel](https://github.com/policylabs/ampel)
 * A [SLSA VSA](https://slsa.dev/verification_summary/v1) letting downstream users easily verify the artifacts you distribute.
 * and more
 

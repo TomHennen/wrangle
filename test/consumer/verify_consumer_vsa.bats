@@ -197,7 +197,7 @@ require_sigstore() {
     [[ "$status" -eq 0 ]]
     [[ -s "$rs" ]]
     run jq -r '.predicate.results[] | select(.policy.id == "vsa-passed")
-               | .eval_results[0].assessment.message' "$rs"
+               | .evalResults[0].assessment.message' "$rs"
     [[ "$output" == *"verifiedLevels: SLSA_BUILD_LEVEL_3"* ]]
 }
 

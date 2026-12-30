@@ -65,7 +65,7 @@ wrangle_ampel_verify_in_image() {
 }
 
 @test "attest-toolbox: ampel reports its version" {
-    local want; want="$(wrangle_gomod_version github.com/carabiner-dev/ampel "$ROOT/tools/go.mod")"
+    local want; want="$(wrangle_gomod_version github.com/policylabs/ampel "$ROOT/tools/go.mod")"
     [[ -n "$want" ]]
     run docker run --rm "$IMG" ampel version
     [ "$status" -eq 0 ]

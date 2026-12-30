@@ -82,7 +82,7 @@ ampel verify --subject wrangle-test-fixture-go_0.4.0_linux_amd64.tar.gz \
 
 ## Recommended: `ampel verify` (one command)
 
-[ampel](https://github.com/carabiner-dev/ampel) ≥ v1.3.0 (one Go binary)
+[ampel](https://github.com/policylabs/ampel) ≥ v1.3.0 (one Go binary)
 checks everything that matters in a single command: these exact bytes are
 what passed policy, wrangle signed the verdict, **your repo built the
 artifact** (not a fork, not someone else's wrangle build), and the verdict
