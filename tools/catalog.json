@@ -3,28 +3,28 @@
   "tools": {
     "osv": {
       "kind": "scan",
-      "image": "ghcr.io/tomhennen/wrangle/osv@sha256:9063c9c8f8dca12f6b822c4ebb0d32a1a0e98130ead51b0eb33fcff22db6913c",
+      "image": "ghcr.io/tomhennen/wrangle/osv@sha256:bcde4a62c0e961be9546a79bff34438b998c70cfd7cd3140b5faa731fcfee48a",
       "network": "egress"
     },
     "zizmor": {
       "kind": "scan",
-      "image": "ghcr.io/tomhennen/wrangle/zizmor@sha256:8e4a4785d24e69e2a163120397eda9a6eb97a281f192a725aebb49473f5857f9",
+      "image": "ghcr.io/tomhennen/wrangle/zizmor@sha256:95fbc33a7e36912e45c82e5f139236712ca0fe7eb1cc29c220cf675aa2cd88c8",
       "network": "egress",
       "secret": "github-token"
     },
     "wrangle-lint": {
       "kind": "scan",
-      "image": "ghcr.io/tomhennen/wrangle/wrangle-lint@sha256:37774167f69c8f4bc8642ec7272dbcc8b7de5456144f32a81e5b54bc3b5702b6",
+      "image": "ghcr.io/tomhennen/wrangle/wrangle-lint@sha256:71aa9099faef91877746f2f05c660f07dad8f0b40f8c56688cd306280bb0aa06",
       "network": "none"
     },
     "sbom": {
       "kind": "sbom",
-      "image": "ghcr.io/tomhennen/wrangle/syft@sha256:ec0d3dd66bde8dc441869bf3ecadd80bc497792208c78ef1eb4af367e70c8ad4",
+      "image": "ghcr.io/tomhennen/wrangle/syft@sha256:0eb14fb421b58f06ba9573a4d1f5870bef95dfe2f6674f77427d41eeef867ed4",
       "network": "none"
     },
     "attest-toolbox": {
       "kind": "attest",
-      "image": "ghcr.io/tomhennen/wrangle/attest-toolbox@sha256:86f5e36b53fc6ef398e82bd9ac16daeb142928c5e3a3090b7e495edb9bf7636b",
+      "image": "ghcr.io/tomhennen/wrangle/attest-toolbox@sha256:229ab8dbf47d8fd318ce68d4647dc5ab61a9f7fdfd4d61a57a350b92d3e095c5",
       "network": "egress",
       "token": "sigstore"
     }
